@@ -58,17 +58,29 @@ describe('RidgeSignal', () => {
       targets.push(y);
     }
     // 1. metrics() is computed from exactly those pre-add predictions
-    const scored = preds.map((p, i) => ({ p, t: targets[i]! })).filter((r): r is { p: number; t: number } => r.p !== null);
+    const scored = preds
+      .map((p, i) => ({ p, t: targets[i]! }))
+      .filter((r): r is { p: number; t: number } => r.p !== null);
     const mae = scored.reduce((a, r) => a + Math.abs(r.p - r.t), 0) / scored.length;
     expect(full.metrics().n).toBe(scored.length);
     expect(full.metrics().mae).toBeCloseTo(mae, 12);
     // 2. the prediction for sample k equals that of a model that never saw sample k or anything later
     for (const k of [10, 25, 59]) {
-      const partial = new RidgeSignal({ minSamples: 10, refitEvery: 1, window: 1_000, lambda: 0.01 });
+      const partial = new RidgeSignal({
+        minSamples: 10,
+        refitEvery: 1,
+        window: 1_000,
+        lambda: 0.01,
+      });
       for (let i = 0; i < k; i += 1) partial.addSample(samples[i]!.f, samples[i]!.y);
       expect(partial.predict(samples[k]!.f)).toBeCloseTo(preds[k]!, 12);
       // an absurd target at k changes later predictions, never the one for k itself
-      const shocked = new RidgeSignal({ minSamples: 10, refitEvery: 1, window: 1_000, lambda: 0.01 });
+      const shocked = new RidgeSignal({
+        minSamples: 10,
+        refitEvery: 1,
+        window: 1_000,
+        lambda: 0.01,
+      });
       for (let i = 0; i < k; i += 1) shocked.addSample(samples[i]!.f, samples[i]!.y);
       const before = shocked.predict(samples[k]!.f);
       shocked.addSample(samples[k]!.f, 1e6);
@@ -101,7 +113,12 @@ describe('RidgeSignal', () => {
   });
 
   it('validates options, exposes defaults and resets', () => {
-    expect(DEFAULT_SIGNAL_OPTIONS).toMatchObject({ lambda: 1, refitEvery: 10, window: 500, minSamples: 20 });
+    expect(DEFAULT_SIGNAL_OPTIONS).toMatchObject({
+      lambda: 1,
+      refitEvery: 10,
+      window: 500,
+      minSamples: 20,
+    });
     expect(() => new RidgeSignal({ refitEvery: 0 })).toThrow(RangeError);
     expect(() => new RidgeSignal({ window: 0 })).toThrow(RangeError);
     expect(() => new RidgeSignal({ minSamples: 0 })).toThrow(RangeError);
@@ -118,5 +135,85 @@ describe('RidgeSignal', () => {
     expect(s.size).toBe(0);
     expect(s.fits).toBe(0);
     expect(s.metrics().n).toBe(0);
+  });
+
+  it('rejects non-finite features, never predicts NaN and bounds the out-of-sample record list', () => {
+    const rng = createRng(3);
+    const s = new RidgeSignal({ minSamples: 5, refitEvery: 1, lambda: 0.01, oosWindow: 10 });
+    for (let i = 0; i < 10; i += 1) {
+      const { f, y } = sample(rng);
+      s.addSample(f, y);
+    }
+    const bad = { ...sample(rng).f, vol_20: Number.NaN };
+    expect(() => s.addSample(bad, 1)).toThrow(RangeError);
+    expect(() => s.addSample({ ...sample(rng).f, gas_bps: Number.POSITIVE_INFINITY }, 1)).toThrow(
+      RangeError,
+    );
+    expect(s.size).toBe(10); // the bad samples were not stored
+    expect(s.predict(bad)).toBeNull(); // a NaN query gets no prediction rather than NaN
+    for (let i = 0; i < 30; i += 1) {
+      const { f, y } = sample(rng);
+      s.addSample(f, y);
+      expect(Number.isFinite(s.predict(f) ?? 0)).toBe(true);
+    }
+    const m = s.metrics();
+    expect(m.n).toBe(10); // capped at oosWindow
+    expect(Number.isFinite(m.mae) && Number.isFinite(m.r2) && Number.isFinite(m.oosHitRate)).toBe(
+      true,
+    );
+    expect(() => new RidgeSignal({ oosWindow: 0 })).toThrow(RangeError);
+  });
+
+  it('keeps the previous model when a λ = 0 refit hits a singular (collinear or n ≤ p) window', () => {
+    const s = new RidgeSignal({
+      minSamples: 2,
+      refitEvery: 1,
+      window: 3,
+      lambda: 0,
+      featureNames: ['spread_bps', 'vol_20'],
+    });
+    const f = (spread: number, vol: number) => ({
+      ...emptyFeatureVector(),
+      spread_bps: spread,
+      vol_20: vol,
+    });
+    // collinear: vol_20 = 2 × spread_bps with no regularisation → singular Gram matrix
+    s.addSample(f(1, 2), 1);
+    expect(() => s.addSample(f(2, 4), 2)).not.toThrow();
+    expect(s.hasModel()).toBe(false);
+    expect(s.fitFailures).toBe(1);
+    expect(s.predict(f(3, 6))).toBeNull();
+    // a well-posed window fits; the model then survives a later singular window
+    s.addSample(f(3, 1), 3); // window [(1,2), (2,4), (3,1)]: not collinear → fits
+    expect(s.hasModel()).toBe(true);
+    expect(s.fits).toBe(1);
+    s.addSample(f(5, 2), 5); // window [(2,4), (3,1), (5,2)]: fits
+    expect(s.fits).toBe(2);
+    const before = s.predict(f(4, 2));
+    expect(Number.isFinite(before ?? Number.NaN)).toBe(true);
+    s.addSample(f(7, 3), 7); // window [(3,1), (5,2), (7,3)]: on one line → singular, model kept
+    expect(s.fitFailures).toBe(2);
+    expect(s.fits).toBe(2);
+    expect(s.hasModel()).toBe(true);
+    expect(s.predict(f(4, 2))).toBe(before);
+    s.reset();
+    expect(s.fitFailures).toBe(0);
+    // the same stream with λ > 0 never fails
+    const ridge = new RidgeSignal({
+      minSamples: 2,
+      refitEvery: 1,
+      window: 3,
+      lambda: 1,
+      featureNames: ['spread_bps', 'vol_20'],
+    });
+    for (const [a, b] of [
+      [1, 2],
+      [2, 4],
+      [3, 6],
+      [4, 8],
+    ])
+      ridge.addSample(f(a!, b!), a!);
+    expect(ridge.fitFailures).toBe(0);
+    expect(ridge.fits).toBe(3);
   });
 });

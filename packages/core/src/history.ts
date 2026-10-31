@@ -15,7 +15,8 @@ export class History {
     readonly chain: Chain,
     readonly maxLen: number,
   ) {
-    if (!Number.isInteger(maxLen) || maxLen <= 0) throw new HistoryError('maxLen must be a positive integer');
+    if (!Number.isInteger(maxLen) || maxLen <= 0)
+      throw new HistoryError('maxLen must be a positive integer');
     this.buf = new Array<MarketSnapshot | undefined>(maxLen);
   }
 
@@ -170,14 +171,22 @@ export function realizeOutcome(
  * `opp.ts + latencyMs`, and never against a market state that was not observed after the send
  * (the first sample after `opp.ts`). Null until such a sample exists.
  */
-export function executionRepriceTs(history: History, opp: Opportunity, latencyMs: number): number | null {
+export function executionRepriceTs(
+  history: History,
+  opp: Opportunity,
+  latencyMs: number,
+): number | null {
   const next = history.nextTsAfter(opp.ts);
   if (next === null) return null;
   return Math.max(opp.ts + latencyMs, next);
 }
 
 /** `realizeOutcome` at `executionRepriceTs`; what the paper engine and the training loop both use. */
-export function realizeExecution(history: History, opp: Opportunity, latencyMs: number): RealizedOutcome | null {
+export function realizeExecution(
+  history: History,
+  opp: Opportunity,
+  latencyMs: number,
+): RealizedOutcome | null {
   const ts = executionRepriceTs(history, opp, latencyMs);
   if (ts === null) return null;
   return realizeOutcome(history, opp, ts - opp.ts);

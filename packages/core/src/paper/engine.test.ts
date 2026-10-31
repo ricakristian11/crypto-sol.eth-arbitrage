@@ -9,14 +9,23 @@ import { parsePaperConfig, type PaperConfigInput } from './config.js';
 import { PaperEngine } from './engine.js';
 
 const T0 = 1_000_000;
-const PASS: GateDecision = { pass: true, mode: 'lr', lrPredBps: 4, matchedRuleIds: ['rule_x'], reasons: [] };
+const PASS: GateDecision = {
+  pass: true,
+  mode: 'lr',
+  lrPredBps: 4,
+  matchedRuleIds: ['rule_x'],
+  reasons: [],
+};
 const FAIL: GateDecision = { ...PASS, pass: false };
 const USDC = 1_000_000n;
 const SOL = 1_000_000_000n;
 
 function engine(overrides: PaperConfigInput = {}, seed = 1): PaperEngine {
   const config = parsePaperConfig({
-    chains: { solana: { latencyMs: 1_000, fillFailureProb: 0 }, ethereum: { latencyMs: 12_000, fillFailureProb: 0 } },
+    chains: {
+      solana: { latencyMs: 1_000, fillFailureProb: 0 },
+      ethereum: { latencyMs: 12_000, fillFailureProb: 0 },
+    },
     ...overrides,
   });
   return new PaperEngine(config, createRng(seed), 'solana');
@@ -38,8 +47,14 @@ function setup(sellMid = 101): { e: PaperEngine; h: History; opp: Opportunity; i
   h.push(snapshot(T0, quotes(sellMid, T0)));
   e.observeMid(100, T0);
   const q = h.quotesAt(T0)!;
-  const opp = opportunity(q.find((x) => x.venue === 'raydium')!, q.find((x) => x.venue === 'orca')!);
-  const inv = opportunity(q.find((x) => x.venue === 'raydium')!, q.find((x) => x.venue === 'binance')!);
+  const opp = opportunity(
+    q.find((x) => x.venue === 'raydium')!,
+    q.find((x) => x.venue === 'orca')!,
+  );
+  const inv = opportunity(
+    q.find((x) => x.venue === 'raydium')!,
+    q.find((x) => x.venue === 'binance')!,
+  );
   return { e, h, opp, inv };
 }
 
@@ -52,7 +67,8 @@ describe('PaperEngine balances and accounting', () => {
     expect(e.isSeeded()).toBe(true);
     const s = e.state();
     expect(Object.keys(s.balances)).toHaveLength(7);
-    for (const b of Object.values(s.balances)) expect(b).toEqual({ base: 50n * SOL, quote: 5_000n * USDC });
+    for (const b of Object.values(s.balances))
+      expect(b).toEqual({ base: 50n * SOL, quote: 5_000n * USDC });
     expect(s.startingEquityUsd).toBe(70_000);
     expect(s.equityUsd).toBe(70_000);
     expect(s.pnlUsd).toBe(0);
@@ -65,7 +81,7 @@ describe('PaperEngine balances and accounting', () => {
     expect(() => e.observeMid(0, T0)).toThrow(PaperError);
   });
 
-  it('atomic fill: quote leaves the buy venue and comes back plus net on the sell venue, fees deducted once', () => {
+  it('atomic fill: quote leaves the buy venue and returns there plus net (one wallet, one transaction), fees deducted once', () => {
     const { e, h, opp } = setup();
     expect(opp.executionClass).toBe('atomic');
     expect(opp.netUsd).toBeCloseTo(9.98, 9); // $1 000 × 1 % − 2 × $0.01
@@ -94,8 +110,8 @@ describe('PaperEngine balances and accounting', () => {
     expect(trade!.realizedNetUsd).toBeCloseTo(9.98, 9);
     expect(trade!.baseAmount).toBe(10n * SOL);
     const b = e.state().balances;
-    expect(b.raydium).toEqual({ base: 50n * SOL, quote: 4_000n * USDC });
-    expect(b.orca).toEqual({ base: 50n * SOL, quote: 5_000n * USDC + 1_009_980_000n });
+    expect(b.raydium).toEqual({ base: 50n * SOL, quote: 5_000n * USDC + 9_980_000n });
+    expect(b.orca).toEqual({ base: 50n * SOL, quote: 5_000n * USDC }); // nothing parks on the sell venue
     expect(b.binance).toEqual({ base: 50n * SOL, quote: 5_000n * USDC });
     expect(e.pendingCount).toBe(0);
     const m = e.metrics();
@@ -104,12 +120,14 @@ describe('PaperEngine balances and accounting', () => {
     expect(m.avgNetBps).toBeCloseTo(99.8, 9);
     expect(m.byPair['raydium->orca']).toMatchObject({ n: 1, hitRate: 1 });
     expect(e.state().realizedPnlUsd).toBeCloseTo(9.98, 9);
-    // settlement marks inventory to the mid of the two legs: 350 SOL × (100.5 − 100)
-    expect(e.state().inventoryPnlUsd).toBeCloseTo(175, 6);
-    expect(e.state().equityUsd).toBeCloseTo(70_009.98 + 175, 6);
-    e.observeMid(100, T0 + 1_000);
+    // settlement does not touch the mark: the traded pair's own mids (100 / 101) would bias equity
+    expect(e.state().markMidUsd).toBe(100);
+    expect(e.state().inventoryPnlUsd).toBeCloseTo(0, 6);
     expect(e.state().equityUsd).toBeCloseTo(70_009.98, 6);
-    expect(e.state().pnlUsd).toBeCloseTo(9.98, 6);
+    expect(e.state().equityCurve.at(-1)!.equityUsd).toBeCloseTo(70_009.98, 6);
+    e.observeMid(100.5, T0 + 1_000);
+    expect(e.state().inventoryPnlUsd).toBeCloseTo(175, 6); // 350 SOL × 0.5, from the reference mid only
+    expect(e.state().pnlUsd).toBeCloseTo(9.98 + 175, 6);
   });
 
   it('atomic revert loses only the network fees', () => {
@@ -151,7 +169,12 @@ describe('PaperEngine balances and accounting', () => {
   });
 
   it('fill failure pays the network fees only and the probability grows with the expected net', () => {
-    const e = engine({ chains: { solana: { latencyMs: 1_000, fillFailureProb: 1 }, ethereum: { latencyMs: 1, fillFailureProb: 0 } } });
+    const e = engine({
+      chains: {
+        solana: { latencyMs: 1_000, fillFailureProb: 1 },
+        ethereum: { latencyMs: 1, fillFailureProb: 0 },
+      },
+    });
     const h = new History('solana', 10);
     h.push(snapshot(T0, quotes(101, T0)));
     e.observeMid(100, T0);
@@ -163,7 +186,17 @@ describe('PaperEngine balances and accounting', () => {
     expect(trade!.status).toBe('failed');
     expect(trade!.realizedNetUsd).toBeCloseTo(-0.02, 12);
     expect(e.state().balances.raydium!.quote).toBe(5_000n * USDC - 20_000n);
-    const sloped = engine({ chains: { solana: { latencyMs: 1, fillFailureProb: 0.2, fillFailureSlopePerBps: 0.01, maxFillFailureProb: 0.5 }, ethereum: { latencyMs: 1, fillFailureProb: 0 } } });
+    const sloped = engine({
+      chains: {
+        solana: {
+          latencyMs: 1,
+          fillFailureProb: 0.2,
+          fillFailureSlopePerBps: 0.01,
+          maxFillFailureProb: 0.5,
+        },
+        ethereum: { latencyMs: 1, fillFailureProb: 0 },
+      },
+    });
     expect(sloped.fillFailureProb).toBe(0.2);
     expect(sloped.fillFailureProbFor(10)).toBeCloseTo(0.3, 12);
     expect(sloped.fillFailureProbFor(1_000)).toBe(0.5);
@@ -194,9 +227,13 @@ describe('PaperEngine scheduling', () => {
     expect(e.consider(opp, PASS, T0)).toBe('scheduled');
     expect(e.consider(opp, PASS, T0)).toBe('rejected:in-flight');
     expect(e.consider(inv, PASS, T0)).toBe('scheduled'); // a different pair may be in flight at the same time
-    const big = opportunity(h.quoteAt(T0, 'meteora')!, h.quoteAt(T0, 'orca')!, { notionalUsd: 6_000 });
+    const big = opportunity(h.quoteAt(T0, 'meteora')!, h.quoteAt(T0, 'orca')!, {
+      notionalUsd: 6_000,
+    });
     expect(e.consider(big, PASS, T0)).toBe('rejected:balance');
-    const smallInv = opportunity(h.quoteAt(T0, 'meteora')!, h.quoteAt(T0, 'binance')!, { notionalUsd: 100 });
+    const smallInv = opportunity(h.quoteAt(T0, 'meteora')!, h.quoteAt(T0, 'binance')!, {
+      notionalUsd: 100,
+    });
     expect(smallInv.executionClass).toBe('inventory');
     const sellBaseShort = { ...smallInv, baseAmount: 51n * SOL }; // binance holds 50 SOL
     expect(e.consider(sellBaseShort, PASS, T0)).toBe('rejected:balance');
@@ -211,6 +248,84 @@ describe('PaperEngine scheduling', () => {
     expect(() => e.updateSettings({ minNetBps: Number.NaN })).toThrow(PaperError);
   });
 
+  it('reserves funds for pending executions so a venue cannot be scheduled twice against the same balance', () => {
+    const e = engine({ seedQuoteUsd: 1_000, seedBaseUsd: 1_000 });
+    const h = new History('solana', 10);
+    h.push(snapshot(T0, quotes(101, T0)));
+    e.observeMid(100, T0);
+    const ray = h.quoteAt(T0, 'raydium')!;
+    const toOrca = opportunity(ray, h.quoteAt(T0, 'orca')!);
+    const toMeteora = opportunity(ray, {
+      ...h.quoteAt(T0, 'meteora')!,
+      mid: 101,
+      buyPrice: 101,
+      sellPrice: 101,
+    });
+    const toBinance = opportunity(ray, h.quoteAt(T0, 'binance')!);
+    expect(e.consider(toOrca, PASS, T0)).toBe('scheduled'); // commits raydium's whole $1 000
+    expect(e.availableQuote('raydium')).toBe(0n);
+    expect(e.consider(toMeteora, PASS, T0)).toBe('rejected:balance');
+    expect(e.consider(toBinance, PASS, T0)).toBe('rejected:balance');
+    // the inventory sell leg reserves base on the sell venue too: binance holds 10 SOL
+    const sellBinance = opportunity(h.quoteAt(T0, 'meteora')!, h.quoteAt(T0, 'binance')!, {
+      notionalUsd: 600,
+    });
+    expect(e.consider(sellBinance, PASS, T0)).toBe('scheduled');
+    expect(e.availableBase('binance')).toBe(10n * SOL - sellBinance.baseAmount);
+    const orcaAt100 = quote('orca', 100, { feeBps: 0, networkFeeUsd: 0.01, ts: T0 });
+    const sellBinanceAgain = opportunity(orcaAt100, h.quoteAt(T0, 'binance')!, {
+      notionalUsd: 600,
+    });
+    expect(e.consider(sellBinanceAgain, PASS, T0)).toBe('rejected:balance');
+    h.push(snapshot(T0 + 1_000, quotes(101, T0 + 1_000)));
+    const settled = e.settle(T0 + 1_000, h);
+    expect(settled).toHaveLength(2);
+    expect(settled.every((t) => t.status === 'filled')).toBe(true);
+    // reservations are released at settlement and no balance ever went negative
+    expect(e.availableQuote('raydium')).toBe(e.state().balances.raydium!.quote);
+    expect(e.availableBase('binance')).toBe(e.state().balances.binance!.base);
+    for (const b of Object.values(e.state().balances)) {
+      expect(b.quote).toBeGreaterThanOrEqual(0n);
+      expect(b.base).toBeGreaterThanOrEqual(0n);
+    }
+    expect(e.consider(toMeteora, PASS, T0 + 1_000)).toBe('scheduled'); // funds are free again
+  });
+
+  it('fails (fees only) an inventory execution whose re-priced base exceeds what the sell venue holds', () => {
+    // 0.1 SOL per venue; the opportunity buys exactly that much at 100, but the buy price falls to 95
+    // during the latency, so the re-priced leg needs 0.10526 SOL on binance.
+    const e = engine({ seedQuoteUsd: 1_000, seedBaseUsd: 10 });
+    const h = new History('solana', 10);
+    const at = (rayMid: number, ts: number): VenueQuote[] => [
+      quote('raydium', rayMid, { feeBps: 0, networkFeeUsd: 0.01, ts }),
+      quote('binance', 101, { feeBps: 0, ts }),
+    ];
+    h.push(snapshot(T0, at(100, T0)));
+    e.observeMid(100, T0);
+    const inv = opportunity(h.quoteAt(T0, 'raydium')!, h.quoteAt(T0, 'binance')!, {
+      notionalUsd: 10,
+    });
+    expect(inv.baseAmount).toBe(100_000_000n);
+    expect(e.state().balances.binance!.base).toBe(100_000_000n);
+    expect(e.consider(inv, PASS, T0)).toBe('scheduled');
+    h.push(snapshot(T0 + 1_000, at(95, T0 + 1_000)));
+    const [trade] = e.settle(T0 + 1_000, h);
+    expect(trade!.status).toBe('failed');
+    expect(trade!.baseAmount).toBe(105_263_157n);
+    expect(trade!.realizedNetUsd).toBeCloseTo(-0.01, 12);
+    const b = e.state().balances;
+    expect(b.binance).toEqual({ base: 100_000_000n, quote: 1_000n * USDC });
+    expect(b.raydium).toEqual({ base: 100_000_000n, quote: 1_000n * USDC - 10_000n });
+    for (const bal of Object.values(b)) expect(bal.base).toBeGreaterThanOrEqual(0n);
+    // with enough base the same execution fills at the re-priced amount
+    const ok = engine({ seedQuoteUsd: 1_000, seedBaseUsd: 20 });
+    ok.observeMid(100, T0);
+    expect(ok.consider(inv, PASS, T0)).toBe('scheduled');
+    const [filled] = ok.settle(T0 + 1_000, h);
+    expect(filled!.status).toBe('filled');
+    expect(ok.state().balances.binance!.base).toBe(200_000_000n - 105_263_157n);
+  });
+
   it('seeds itself from the first considered opportunity when no mid was observed', () => {
     const e = engine();
     const { opp } = setup();
@@ -221,7 +336,16 @@ describe('PaperEngine scheduling', () => {
 
   it('is deterministic for the same seed and call sequence, and ids restart after reset', () => {
     const run = (seed: number): PaperEngine => {
-      const e = engine({ seedQuoteUsd: 100_000, chains: { solana: { latencyMs: 1_000, fillFailureProb: 0.5 }, ethereum: { latencyMs: 1, fillFailureProb: 0 } } }, seed);
+      const e = engine(
+        {
+          seedQuoteUsd: 100_000,
+          chains: {
+            solana: { latencyMs: 1_000, fillFailureProb: 0.5 },
+            ethereum: { latencyMs: 1, fillFailureProb: 0 },
+          },
+        },
+        seed,
+      );
       const h = new History('solana', 100);
       let ts = T0;
       for (let i = 0; i < 30; i += 1) {
@@ -242,7 +366,9 @@ describe('PaperEngine scheduling', () => {
     expect(a.trades()).toEqual(b.trades());
     expect(a.state()).toEqual(b.state());
     expect(a.trades().map((t) => t.status)).not.toEqual(c.trades().map((t) => t.status));
-    expect(a.trades().map((t) => t.id)).toEqual(a.trades().map((_, i) => `solana-${String(i + 1).padStart(6, '0')}`));
+    expect(a.trades().map((t) => t.id)).toEqual(
+      a.trades().map((_, i) => `solana-${String(i + 1).padStart(6, '0')}`),
+    );
     expect(new Set(a.trades().map((t) => t.status)).size).toBeGreaterThan(1);
     expect(a.trades(3)).toEqual(a.trades().slice(-3));
     expect(a.trades(0)).toEqual([]);
@@ -252,9 +378,16 @@ describe('PaperEngine scheduling', () => {
     expect(a.trades()).toEqual([]);
     expect(a.pendingCount).toBe(0);
     expect(a.state().equityCurve).toEqual([]);
-    expect(a.metrics()).toMatchObject({ trades: 0, winRate: 0, totalNetUsd: 0, maxDrawdownUsd: 0, byPair: {} });
+    expect(a.metrics()).toMatchObject({
+      trades: 0,
+      winRate: 0,
+      totalNetUsd: 0,
+      maxDrawdownUsd: 0,
+      byPair: {},
+    });
     expect(a.settings()).toEqual(settings);
-    for (const bal of Object.values(a.state().balances)) expect(bal).toEqual({ base: 0n, quote: 0n });
+    for (const bal of Object.values(a.state().balances))
+      expect(bal).toEqual({ base: 0n, quote: 0n });
     a.observeMid(100, T0);
     const h = new History('solana', 10);
     h.push(snapshot(T0, quotes(101, T0)));
@@ -290,7 +423,7 @@ describe('PaperEngine scheduling', () => {
     expect(s.equityCurve).toHaveLength(4); // capped
     expect(s.lastTrades.map((t) => t.id)).toEqual(['solana-000004', 'solana-000005']);
     expect(s.equityCurve.at(-1)!.realizedPnlUsd).toBeCloseTo(24.9, 9);
-    expect(s.equityCurve.at(-1)!.equityUsd).toBeCloseTo(70_024.9 + 175, 6); // + inventory marked at 100.5
+    expect(s.equityCurve.at(-1)!.equityUsd).toBeCloseTo(70_024.9, 6); // marked at the observed mid (100), not the traded mids
     e.snapshotEquity(T0 + 99_999);
     expect(e.state().equityCurve.at(-1)!.ts).toBe(T0 + 99_999);
     expect(e.state().ts).toBe(T0 + 9_000);

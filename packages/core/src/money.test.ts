@@ -32,7 +32,8 @@ describe('parseUnits / formatUnits', () => {
   it('truncates extra fractional digits toward zero', () => {
     expect(parseUnits('1.23456789', 6)).toBe(1_234_567n);
     expect(parseUnits('-1.9999999', 6)).toBe(-1_999_999n);
-    expect(parseUnits(0.1 + 0.2, 18)).toBe(300_000_000_000_000_040n - 40n + 40n);
+    // String(0.30000000000000004) is parsed exactly (18 digits fit), not rounded to 0.3
+    expect(parseUnits(0.1 + 0.2, 18)).toBe(300_000_000_000_000_040n);
   });
 
   it('handles numbers, including exponent notation and 1e24', () => {
@@ -63,7 +64,14 @@ describe('parseUnits / formatUnits', () => {
   });
 
   it('round-trips, including very large values', () => {
-    for (const s of ['0', '1', '123.456', '0.000000001', '1000000000000000000000000', '98765.4321']) {
+    for (const s of [
+      '0',
+      '1',
+      '123.456',
+      '0.000000001',
+      '1000000000000000000000000',
+      '98765.4321',
+    ]) {
       expect(formatUnits(parseUnits(s, 18), 18)).toBe(s);
     }
     const big = 10n ** 24n + 7n;

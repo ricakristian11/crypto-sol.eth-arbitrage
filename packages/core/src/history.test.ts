@@ -103,7 +103,12 @@ describe('realizeOutcome', () => {
     expect(out.buy.ts).toBe(500);
     expect(out.sell.ts).toBe(500);
     expect(out.sell.mid).toBe(100.2); // the sample at-or-before 600, not the later ones
-    const expected = evaluatePair(out.buy, out.sell, { notionalUsd: 1_000, rebalanceCostBps: 0, executionClass: 'atomic', now: 600 });
+    const expected = evaluatePair(out.buy, out.sell, {
+      notionalUsd: 1_000,
+      rebalanceCostBps: 0,
+      executionClass: 'atomic',
+      now: 600,
+    });
     expect(out.repriced).toEqual(expected);
     expect(out.realizedNetUsd).toBe(expected.netUsd);
     expect(out.realizedNetBps).toBe(expected.netBps);
@@ -116,7 +121,9 @@ describe('realizeOutcome', () => {
   it('is null when a leg has no quote at the re-pricing time and keeps the rebalance cost', () => {
     const h = new History('solana', 100);
     h.push(snapshot(0, [quote('binance', 100), quote('orca', 101)]));
-    const opp = opportunity(h.quoteAt(0, 'binance')!, h.quoteAt(0, 'orca')!, { rebalanceCostBps: 3 });
+    const opp = opportunity(h.quoteAt(0, 'binance')!, h.quoteAt(0, 'orca')!, {
+      rebalanceCostBps: 3,
+    });
     expect(opp.executionClass).toBe('inventory');
     h.push(snapshot(1_000, [quote('binance', 100)]));
     expect(realizeOutcome(h, opp, 1_000)).toBeNull();
@@ -128,10 +135,28 @@ describe('realizeOutcome', () => {
 
   it('executionRepriceTs waits for the first sample after the send and realizeExecution uses it', () => {
     const h = new History('ethereum', 100);
-    h.push(snapshot(0, [quote('uniswap-v3-500', 3_000, { chain: 'ethereum' }), quote('curve-tricrypto', 3_010, { chain: 'ethereum' })], 'ethereum'));
+    h.push(
+      snapshot(
+        0,
+        [
+          quote('uniswap-v3-500', 3_000, { chain: 'ethereum' }),
+          quote('curve-tricrypto', 3_010, { chain: 'ethereum' }),
+        ],
+        'ethereum',
+      ),
+    );
     const opp = opportunity(h.quoteAt(0, 'uniswap-v3-500')!, h.quoteAt(0, 'curve-tricrypto')!);
     expect(executionRepriceTs(h, opp, 100)).toBeNull();
-    h.push(snapshot(13_000, [quote('uniswap-v3-500', 3_000, { chain: 'ethereum' }), quote('curve-tricrypto', 3_001, { chain: 'ethereum' })], 'ethereum'));
+    h.push(
+      snapshot(
+        13_000,
+        [
+          quote('uniswap-v3-500', 3_000, { chain: 'ethereum' }),
+          quote('curve-tricrypto', 3_001, { chain: 'ethereum' }),
+        ],
+        'ethereum',
+      ),
+    );
     // latency 100 ms would re-price at 100, but the first observed state after the send is 13 000
     expect(executionRepriceTs(h, opp, 100)).toBe(13_000);
     expect(executionRepriceTs(h, opp, 20_000)).toBe(20_000);

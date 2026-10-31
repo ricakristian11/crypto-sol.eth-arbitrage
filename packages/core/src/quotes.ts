@@ -46,7 +46,10 @@ function finish(
 }
 
 /**
- * CEX quote: buy at the ask (plus slippage) plus taker fee; sell at the bid (minus slippage) minus taker fee.
+ * CEX quote: buy at the ask (plus slippage) with the taker fee on top; sell at the bid (minus slippage)
+ * minus the taker fee. A market buy of `notional` delivers `notional × (1 − f) / ask` base (the fee is
+ * taken from the quote spent or from the base received, which is the same thing), so the effective buy
+ * price is `ask / (1 − f)`, not `ask × (1 + f)`; the sell side is exactly `bid × (1 − f)`.
  * `impactBps` = half-spread + slippage, averaged over both sides.
  */
 export function quoteFromCexTick(
@@ -58,12 +61,15 @@ export function quoteFromCexTick(
 ): VenueQuote {
   assertFinite(tick.bid, 'bid');
   assertFinite(tick.ask, 'ask');
-  if (tick.bid <= 0 || tick.ask <= 0 || tick.ask < tick.bid) throw new MoneyError('invalid bid/ask');
+  if (tick.bid <= 0 || tick.ask <= 0 || tick.ask < tick.bid)
+    throw new MoneyError('invalid bid/ask');
   const mid = (tick.bid + tick.ask) / 2;
   const buyFill = cexFillPrice('buy', tick.ask, notionalUsd, depth);
   const sellFill = cexFillPrice('sell', tick.bid, notionalUsd, depth);
-  const buyPrice = buyFill.price * (1 + takerFeeBps / 10_000);
-  const sellPrice = sellFill.price * (1 - takerFeeBps / 10_000);
+  const feeFraction = takerFeeBps / 10_000;
+  if (feeFraction >= 1) throw new MoneyError('taker fee must be below 100 %');
+  const buyPrice = buyFill.price / (1 - feeFraction);
+  const sellPrice = sellFill.price * (1 - feeFraction);
   const impactBps = ((buyFill.price / mid - 1 + (1 - sellFill.price / mid)) / 2) * 10_000;
   return finish(
     meta,
@@ -114,9 +120,15 @@ export function quoteFromDexMid(
   const quoteOut = constantProductOut(reserves.base, reserves.quote, baseIn, charged);
   if (baseOut <= 0n || quoteOut <= 0n) throw new MoneyError('notional too small for pool decimals');
   const buyPrice = notionalUsd / bigintToUsd(baseOut, decimals.base, 1);
-  const sellPrice = bigintToUsd(quoteOut, decimals.quote, 1) / bigintToUsd(baseIn, decimals.base, 1);
-  const impactBps = (buyImpactBps(buyPrice, mid, lpFeeBps) + sellImpactBps(sellPrice, mid, lpFeeBps)) / 2;
-  return finish(meta, { buyPrice, sellPrice, mid }, { lpOrTakerBps: lpFeeBps, networkFeeUsd, impactBps });
+  const sellPrice =
+    bigintToUsd(quoteOut, decimals.quote, 1) / bigintToUsd(baseIn, decimals.base, 1);
+  const impactBps =
+    (buyImpactBps(buyPrice, mid, lpFeeBps) + sellImpactBps(sellPrice, mid, lpFeeBps)) / 2;
+  return finish(
+    meta,
+    { buyPrice, sellPrice, mid },
+    { lpOrTakerBps: lpFeeBps, networkFeeUsd, impactBps },
+  );
 }
 
 export interface DexAmounts {
@@ -157,8 +169,13 @@ export function quoteFromDexAmounts(
   const feeFactor = 1 - lpFeeBps / 10_000;
   const mid = amounts.mid ?? (buyPrice * feeFactor + sellPrice / feeFactor) / 2;
   if (!Number.isFinite(mid) || mid <= 0) throw new MoneyError('invalid mid');
-  const impactBps = (buyImpactBps(buyPrice, mid, lpFeeBps) + sellImpactBps(sellPrice, mid, lpFeeBps)) / 2;
-  return finish(meta, { buyPrice, sellPrice, mid }, { lpOrTakerBps: lpFeeBps, networkFeeUsd, impactBps });
+  const impactBps =
+    (buyImpactBps(buyPrice, mid, lpFeeBps) + sellImpactBps(sellPrice, mid, lpFeeBps)) / 2;
+  return finish(
+    meta,
+    { buyPrice, sellPrice, mid },
+    { lpOrTakerBps: lpFeeBps, networkFeeUsd, impactBps },
+  );
 }
 
 /** Median of the venue mids in a snapshot: a chain-level reference price. */

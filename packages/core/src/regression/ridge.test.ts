@@ -52,7 +52,12 @@ describe('fitRidge', () => {
   });
 
   it('gives a constant column a zero coefficient (even with λ = 0) and standardises columns', () => {
-    const x = [[1, 5], [2, 5], [3, 5], [4, 5]];
+    const x = [
+      [1, 5],
+      [2, 5],
+      [3, 5],
+      [4, 5],
+    ];
     const y = [2, 4, 6, 8];
     const m = fitRidge(x, y, 0);
     expect(m.stds[1]).toBe(1);
@@ -72,7 +77,15 @@ describe('fitRidge', () => {
     expect(() => fitRidge([], [], 1)).toThrow(RangeError);
     expect(() => fitRidge([[1]], [1, 2], 1)).toThrow(RangeError);
     expect(() => fitRidge([[1]], [1], -1)).toThrow(RangeError);
-    const m = fitRidge([[1, 2], [2, 3], [3, 5]], [1, 2, 3], 1);
+    const m = fitRidge(
+      [
+        [1, 2],
+        [2, 3],
+        [3, 5],
+      ],
+      [1, 2, 3],
+      1,
+    );
     expect(() => predict(m, [1])).toThrow(RangeError);
   });
 });

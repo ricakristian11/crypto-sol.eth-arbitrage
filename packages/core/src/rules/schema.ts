@@ -56,14 +56,24 @@ export const CondSchema: z.ZodType<Cond> = z.object({
   value: finite,
 });
 
-export const ExprSchema: z.ZodType<Expr> = z.lazy(() =>
-  z.union([
+/**
+ * Expression schema unrolled to a fixed nesting depth instead of `z.lazy`: a 100 000-level `not` chain
+ * is rejected structurally at depth `maxDepth + 1` without recursing into it, so `safeParse` never
+ * overflows the stack (ARCHITECTURE §11 row 16: DoS-resistant caps). One level above `maxDepth` is
+ * accepted structurally so that `capRule` can report the depth violation with its own message.
+ */
+function exprAt(depth: number): z.ZodType<Expr> {
+  if (depth === 0) return CondSchema;
+  const child = exprAt(depth - 1);
+  return z.union([
     CondSchema,
-    z.object({ all: z.array(ExprSchema).min(1).max(RULE_LIMITS.maxBranching) }),
-    z.object({ any: z.array(ExprSchema).min(1).max(RULE_LIMITS.maxBranching) }),
-    z.object({ not: ExprSchema }),
-  ]),
-);
+    z.object({ all: z.array(child).min(1).max(RULE_LIMITS.maxBranching) }),
+    z.object({ any: z.array(child).min(1).max(RULE_LIMITS.maxBranching) }),
+    z.object({ not: child }),
+  ]);
+}
+
+export const ExprSchema: z.ZodType<Expr> = exprAt(RULE_LIMITS.maxDepth + 1);
 
 export function isCond(expr: Expr): expr is Cond {
   return 'feature' in expr;
@@ -86,41 +96,27 @@ export function countConditions(expr: Expr): number {
 
 const trimmed = (max: number): z.ZodString => z.string().trim().min(1).max(max);
 
-export const PatternRuleSchema: z.ZodType<PatternRule> = z
-  .object({
-    id: trimmed(RULE_LIMITS.maxIdChars),
-    name: trimmed(RULE_LIMITS.maxNameChars),
-    hypothesis: z.string().trim().max(RULE_LIMITS.maxHypothesisChars),
-    chain: z.enum(['solana', 'ethereum', 'any']),
-    buyVenue: trimmed(RULE_LIMITS.maxVenueChars).optional(),
-    sellVenue: trimmed(RULE_LIMITS.maxVenueChars).optional(),
-    when: ExprSchema,
-    minNetBps: finite.min(0).max(500),
-    maxNotionalUsd: finite.min(1).max(1_000_000),
-    expectedEdgeBps: finite.min(-1000).max(1000),
-    confidence: finite.min(0).max(1),
-  })
-  .superRefine((rule, ctx) => {
-    const depth = exprDepth(rule.when);
-    if (depth > RULE_LIMITS.maxDepth) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['when'],
-        message: `expression depth ${String(depth)} exceeds ${String(RULE_LIMITS.maxDepth)}`,
-      });
-    }
-    const conds = countConditions(rule.when);
-    if (conds > RULE_LIMITS.maxConditions) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['when'],
-        message: `${String(conds)} conditions exceed ${String(RULE_LIMITS.maxConditions)}`,
-      });
-    }
-  });
+/** Depth and condition caps, applied to rules and to LLM proposals alike. */
+export function capRule(rule: { when: Expr }, ctx: z.RefinementCtx): void {
+  const depth = exprDepth(rule.when);
+  if (depth > RULE_LIMITS.maxDepth) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['when'],
+      message: `expression depth ${String(depth)} exceeds ${String(RULE_LIMITS.maxDepth)}`,
+    });
+  }
+  const conds = countConditions(rule.when);
+  if (conds > RULE_LIMITS.maxConditions) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['when'],
+      message: `${String(conds)} conditions exceed ${String(RULE_LIMITS.maxConditions)}`,
+    });
+  }
+}
 
-/** Rules as the LLM returns them: without an id (assigned by `normalizeRule`). */
-export const PatternRuleProposalSchema = z.object({
+const ruleBody = {
   name: trimmed(RULE_LIMITS.maxNameChars),
   hypothesis: z.string().trim().max(RULE_LIMITS.maxHypothesisChars),
   chain: z.enum(['solana', 'ethereum', 'any']),
@@ -131,7 +127,18 @@ export const PatternRuleProposalSchema = z.object({
   maxNotionalUsd: finite.min(1).max(1_000_000),
   expectedEdgeBps: finite.min(-1000).max(1000),
   confidence: finite.min(0).max(1),
-});
+};
+
+export const PatternRuleSchema: z.ZodType<PatternRule> = z
+  .object({ id: trimmed(RULE_LIMITS.maxIdChars), ...ruleBody })
+  .superRefine(capRule);
+
+/**
+ * Rules as the LLM returns them: without an id (assigned by `normalizeRule`), with the same depth and
+ * condition caps as `PatternRuleSchema` (docs/LLM_PATTERNS.md step 3). This is the schema structured
+ * outputs are built from, so the model is constrained to a bounded expression at generation time.
+ */
+export const PatternRuleProposalSchema = z.object(ruleBody).superRefine(capRule);
 
 export type PatternRuleProposal = z.infer<typeof PatternRuleProposalSchema>;
 

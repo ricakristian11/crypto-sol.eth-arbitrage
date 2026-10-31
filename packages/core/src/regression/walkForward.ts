@@ -1,4 +1,11 @@
-import { FEATURE_NAMES, REGRESSION_FEATURES, featuresToArray, type FeatureName, type FeatureVector } from '../features/names.js';
+import { SingularMatrixError } from '../errors.js';
+import {
+  FEATURE_NAMES,
+  REGRESSION_FEATURES,
+  featuresToArray,
+  type FeatureName,
+  type FeatureVector,
+} from '../features/names.js';
 import { fitRidge, predict, type RidgeModel } from './ridge.js';
 
 export interface RidgeSignalOptions {
@@ -10,6 +17,8 @@ export interface RidgeSignalOptions {
   window?: number;
   /** No model is produced before this many samples. */
   minSamples?: number;
+  /** Out-of-sample records kept for metrics (bounded memory; metrics recover after bad stretches). */
+  oosWindow?: number;
 }
 
 export interface SignalMetrics {
@@ -36,6 +45,7 @@ export const DEFAULT_SIGNAL_OPTIONS: Required<RidgeSignalOptions> = {
   refitEvery: 10,
   window: 500,
   minSamples: 20,
+  oosWindow: 5_000,
 };
 
 /**
@@ -49,11 +59,12 @@ export class RidgeSignal {
   private sinceFit = 0;
   private oos: OosRecord[] = [];
   private fitCount = 0;
+  private fitFailureCount = 0;
 
   constructor(options: RidgeSignalOptions = {}) {
     this.options = { ...DEFAULT_SIGNAL_OPTIONS, ...options };
-    const { refitEvery, window, minSamples, lambda } = this.options;
-    if (refitEvery < 1 || window < 1 || minSamples < 1 || lambda < 0) {
+    const { refitEvery, window, minSamples, lambda, oosWindow } = this.options;
+    if (refitEvery < 1 || window < 1 || minSamples < 1 || lambda < 0 || oosWindow < 1) {
       throw new RangeError('invalid RidgeSignal options');
     }
   }
@@ -67,6 +78,11 @@ export class RidgeSignal {
     return this.fitCount;
   }
 
+  /** Refits skipped because the trailing window was singular (λ = 0 with collinear or too few rows). */
+  get fitFailures(): number {
+    return this.fitFailureCount;
+  }
+
   /** Number of samples the current model was fitted on (0 when there is no model). */
   get fittedOn(): number {
     return this.model?.n ?? 0;
@@ -76,30 +92,54 @@ export class RidgeSignal {
     return this.model !== null;
   }
 
+  /** Prediction for `features`, or null without a model or when the result is not finite. */
   predict(features: FeatureVector): number | null {
     if (this.model === null) return null;
-    return predict(this.model, featuresToArray(features, this.options.featureNames));
+    const x = featuresToArray(features, this.options.featureNames);
+    if (!x.every(Number.isFinite)) return null;
+    const pred = predict(this.model, x);
+    return Number.isFinite(pred) ? pred : null;
   }
 
+  /**
+   * Scores the sample out-of-sample, stores it, and maybe refits. Non-finite targets or features are
+   * rejected (a single NaN would otherwise poison every coefficient).
+   */
   addSample(features: FeatureVector, target: number): void {
     if (!Number.isFinite(target)) throw new RangeError('target must be finite');
+    const x = featuresToArray(features, this.options.featureNames);
+    if (!x.every(Number.isFinite)) throw new RangeError('features must be finite');
     const pred = this.predict(features);
-    if (pred !== null) this.oos.push({ pred, target });
-    this.samples.push({ x: featuresToArray(features, this.options.featureNames), y: target });
+    if (pred !== null) {
+      this.oos.push({ pred, target });
+      if (this.oos.length > this.options.oosWindow) {
+        this.oos = this.oos.slice(this.oos.length - this.options.oosWindow);
+      }
+    }
+    this.samples.push({ x, y: target });
     if (this.samples.length > this.options.window) {
       this.samples = this.samples.slice(this.samples.length - this.options.window);
     }
     this.sinceFit += 1;
-    const due = this.model === null ? this.samples.length >= this.options.minSamples : this.sinceFit >= this.options.refitEvery;
+    const due =
+      this.model === null
+        ? this.samples.length >= this.options.minSamples
+        : this.sinceFit >= this.options.refitEvery;
     if (due && this.samples.length >= this.options.minSamples) this.refit();
   }
 
+  /** Refits on the trailing window; a singular window keeps the previous model (counted in `fitFailures`). */
   refit(): void {
     const x = this.samples.map((s) => s.x);
     const y = this.samples.map((s) => s.y);
-    this.model = fitRidge(x, y, this.options.lambda);
+    try {
+      this.model = fitRidge(x, y, this.options.lambda);
+      this.fitCount += 1;
+    } catch (err) {
+      if (!(err instanceof SingularMatrixError)) throw err;
+      this.fitFailureCount += 1;
+    }
     this.sinceFit = 0;
-    this.fitCount += 1;
   }
 
   metrics(): SignalMetrics {
@@ -144,5 +184,6 @@ export class RidgeSignal {
     this.sinceFit = 0;
     this.oos = [];
     this.fitCount = 0;
+    this.fitFailureCount = 0;
   }
 }

@@ -27,6 +27,10 @@ export interface PendingExecution {
   scheduledTs: number;
   settleTs: number;
   latencyMs: number;
+  /** Quote units reserved on the buy venue until the execution settles. */
+  reservedQuote: bigint;
+  /** Base units reserved on the sell venue (inventory executions only). */
+  reservedBase: bigint;
 }
 
 export const CONSIDER_RESULTS = [
@@ -56,6 +60,9 @@ export class PaperEngine {
   private tradeLog: PaperTrade[] = [];
   private pending: PendingExecution[] = [];
   private inFlight = new Set<string>();
+  /** Funds committed to pending executions, per venue, so concurrent schedules cannot overdraw a ledger. */
+  private reservedQuote = new Map<string, bigint>();
+  private reservedBase = new Map<string, bigint>();
   private counter = 0;
   private curve: EquityPoint[] = [];
   private realizedPnl = 0;
@@ -138,11 +145,33 @@ export class PaperEngine {
     return parseUnits(usd, this.quoteDecimals);
   }
 
+  /** Quote units on `venue` not committed to a pending execution. */
+  availableQuote(venue: string): bigint {
+    return this.balance(venue).quote - (this.reservedQuote.get(venue) ?? 0n);
+  }
+
+  /** Base units on `venue` not committed to a pending execution. */
+  availableBase(venue: string): bigint {
+    return this.balance(venue).base - (this.reservedBase.get(venue) ?? 0n);
+  }
+
+  private reserve(map: Map<string, bigint>, venue: string, amount: bigint): void {
+    map.set(venue, (map.get(venue) ?? 0n) + amount);
+  }
+
+  private release(map: Map<string, bigint>, venue: string, amount: bigint): void {
+    const next = (map.get(venue) ?? 0n) - amount;
+    if (next < 0n) throw new PaperError(`reservation underflow on '${venue}'`);
+    if (next === 0n) map.delete(venue);
+    else map.set(venue, next);
+  }
+
   equityUsd(): number {
     const mid = this.markMid ?? 0;
     let total = 0;
     for (const b of this.balances.values()) {
-      total += bigintToUsd(b.quote, this.quoteDecimals, 1) + bigintToUsd(b.base, this.baseDecimals, mid);
+      total +=
+        bigintToUsd(b.quote, this.quoteDecimals, 1) + bigintToUsd(b.base, this.baseDecimals, mid);
     }
     return total;
   }
@@ -151,16 +180,20 @@ export class PaperEngine {
   consider(opp: Opportunity, decision: GateDecision, now: number): ConsiderResult {
     if (opp.chain !== this.chain) return 'rejected:chain';
     this.lastTs = Math.max(this.lastTs, now);
-    if (!this.seeded) this.observeMid(opp.notionalUsd / bigintToUsd(opp.baseAmount, this.baseDecimals, 1), now);
+    if (!this.seeded)
+      this.observeMid(opp.notionalUsd / bigintToUsd(opp.baseAmount, this.baseDecimals, 1), now);
     if (!this.settingsState.autoTrade) return 'rejected:auto-trade-off';
     if (opp.netBps <= this.settingsState.minNetBps) return 'rejected:min-net';
     if (!decision.pass) return 'rejected:gate';
     const key = makePairKey(opp.buyVenue, opp.sellVenue);
     if (this.inFlight.has(key)) return 'rejected:in-flight';
-    const buy = this.balance(opp.buyVenue);
-    const sell = this.balance(opp.sellVenue);
-    if (buy.quote < this.usdToQuote(opp.notionalUsd)) return 'rejected:balance';
-    if (opp.executionClass === 'inventory' && sell.base < opp.baseAmount) return 'rejected:balance';
+    // Funding is checked against balances net of what pending executions already committed, so two
+    // pairs sharing a buy (or sell) venue cannot both be scheduled against the same funds.
+    const quoteNeeded = this.usdToQuote(opp.notionalUsd);
+    const baseNeeded = opp.executionClass === 'inventory' ? opp.baseAmount : 0n;
+    if (this.availableQuote(opp.buyVenue) < quoteNeeded) return 'rejected:balance';
+    if (baseNeeded > 0n && this.availableBase(opp.sellVenue) < baseNeeded)
+      return 'rejected:balance';
     this.counter += 1;
     const latencyMs = this.latencyMs;
     this.pending.push({
@@ -171,7 +204,11 @@ export class PaperEngine {
       scheduledTs: now,
       settleTs: now + latencyMs,
       latencyMs,
+      reservedQuote: quoteNeeded,
+      reservedBase: baseNeeded,
     });
+    this.reserve(this.reservedQuote, opp.buyVenue, quoteNeeded);
+    if (baseNeeded > 0n) this.reserve(this.reservedBase, opp.sellVenue, baseNeeded);
     this.inFlight.add(key);
     return 'scheduled';
   }
@@ -191,7 +228,8 @@ export class PaperEngine {
         continue;
       }
       const repriceTs = executionRepriceTs(history, p.opp, p.settleTs - p.opp.ts);
-      const outcome = repriceTs === null ? null : realizeExecution(history, p.opp, p.settleTs - p.opp.ts);
+      const outcome =
+        repriceTs === null ? null : realizeExecution(history, p.opp, p.settleTs - p.opp.ts);
       if (outcome === null) {
         const lastTs = history.lastTs();
         if (repriceTs === null || lastTs === null || lastTs < repriceTs) {
@@ -199,7 +237,15 @@ export class PaperEngine {
           continue;
         }
         // History reached the settle time but a leg has no quote: the execution cannot complete.
-        settled.push(this.finish(p, 'failed', -(p.opp.fees.buyNetworkFeeUsd + p.opp.fees.sellNetworkFeeUsd), p.opp.baseAmount, p.settleTs));
+        settled.push(
+          this.finish(
+            p,
+            'failed',
+            -(p.opp.fees.buyNetworkFeeUsd + p.opp.fees.sellNetworkFeeUsd),
+            p.opp.baseAmount,
+            p.settleTs,
+          ),
+        );
         continue;
       }
       const repriced = outcome.repriced;
@@ -213,15 +259,31 @@ export class PaperEngine {
       } else if (p.opp.executionClass === 'atomic' && repriced.netUsd <= 0) {
         status = 'reverted';
         realized = -networkFees;
+      } else if (!this.canFill(p, repriced)) {
+        // The re-priced legs need more than the venue holds (the buy price fell, so more base was
+        // bought than the sell venue can deliver): the sell leg cannot be placed, only fees are paid.
+        status = 'failed';
+        realized = -networkFees;
       } else {
         status = 'filled';
         realized = repriced.netUsd;
       }
-      this.markMid = (outcome.buy.mid + outcome.sell.mid) / 2;
+      // The mark stays owned by observeMid() (the chain reference mid): marking at the traded pair's
+      // own mids would move equity by half the dislocation on every trade.
       settled.push(this.finish(p, status, realized, repriced.baseAmount, outcome.ts));
     }
     this.pending = remaining;
     return settled;
+  }
+
+  /** Whether the balances (net of other pending executions) cover the re-priced legs of `p`. */
+  private canFill(p: PendingExecution, repriced: Opportunity): boolean {
+    const opp = p.opp;
+    const quoteFree = this.availableQuote(opp.buyVenue) + p.reservedQuote;
+    if (quoteFree < this.usdToQuote(opp.notionalUsd)) return false;
+    if (opp.executionClass !== 'inventory') return true;
+    const baseFree = this.availableBase(opp.sellVenue) + p.reservedBase;
+    return baseFree >= repriced.baseAmount;
   }
 
   private finish(
@@ -231,6 +293,8 @@ export class PaperEngine {
     baseAmount: bigint,
     settledTs: number,
   ): PaperTrade {
+    this.release(this.reservedQuote, p.opp.buyVenue, p.reservedQuote);
+    if (p.reservedBase > 0n) this.release(this.reservedBase, p.opp.sellVenue, p.reservedBase);
     this.applyBalances(p.opp, status, realizedNetUsd, baseAmount);
     this.inFlight.delete(p.pairKey);
     const trade: PaperTrade = {
@@ -260,23 +324,31 @@ export class PaperEngine {
   }
 
   /**
-   * Atomic: quote leaves the buy venue and comes back (plus net) on the sell venue; base never rests.
+   * Atomic: both legs execute from one wallet in one transaction, so the quote leaves the buy venue
+   * and returns there plus the net; nothing is parked on the sell venue and base never rests.
    * Inventory: base moves from the sell venue to the buy venue, quote the other way.
    * Reverted/failed: only the network fees leave the buy venue.
    */
-  private applyBalances(opp: Opportunity, status: TradeStatus, realizedNetUsd: number, baseAmount: bigint): void {
+  private applyBalances(
+    opp: Opportunity,
+    status: TradeStatus,
+    realizedNetUsd: number,
+    baseAmount: bigint,
+  ): void {
     const buy = this.balance(opp.buyVenue);
     const sell = this.balance(opp.sellVenue);
     if (status !== 'filled') {
       buy.quote += this.usdToQuote(realizedNetUsd);
       return;
     }
+    if (opp.executionClass === 'atomic') {
+      buy.quote += this.usdToQuote(realizedNetUsd);
+      return;
+    }
     buy.quote -= this.usdToQuote(opp.notionalUsd);
     sell.quote += this.usdToQuote(opp.notionalUsd + realizedNetUsd);
-    if (opp.executionClass === 'inventory') {
-      buy.base += baseAmount;
-      sell.base -= baseAmount;
-    }
+    buy.base += baseAmount;
+    sell.base -= baseAmount;
   }
 
   private pushEquity(ts: number): void {
@@ -366,6 +438,8 @@ export class PaperEngine {
     this.tradeLog = [];
     this.pending = [];
     this.inFlight = new Set<string>();
+    this.reservedQuote = new Map<string, bigint>();
+    this.reservedBase = new Map<string, bigint>();
     this.counter = 0;
     this.curve = [];
     this.realizedPnl = 0;

@@ -126,6 +126,8 @@ export interface OpportunitySnapshot {
   ts: number;
   notionalUsd: number;
   netBps: number;
+  /** Network fees of both legs in bps of notional: what a revert or a failed fill costs. */
+  networkFeeBps: number;
   executionClass: ExecutionClass;
   features: FeatureVector;
   realizedNetBps: number | null;

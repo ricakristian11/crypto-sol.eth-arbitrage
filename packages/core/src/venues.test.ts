@@ -59,7 +59,11 @@ describe('venues registry', () => {
     expect(sol.map((v) => v.id)).toEqual([...SOLANA_VENUE_IDS]);
     expect(eth.map((v) => v.id)).toEqual([...ETHEREUM_VENUE_IDS]);
     expect(VENUES).toHaveLength(14);
-    expect(getVenue('solana', 'raydium')).toMatchObject({ kind: 'dex', feeBps: 25, txUnits: 60_000 });
+    expect(getVenue('solana', 'raydium')).toMatchObject({
+      kind: 'dex',
+      feeBps: 25,
+      txUnits: 60_000,
+    });
     expect(getVenue('solana', 'orca')).toMatchObject({ feeBps: 30, txUnits: 180_000 });
     expect(getVenue('solana', 'meteora')).toMatchObject({ feeBps: 20, txUnits: 180_000 });
     expect(getVenue('solana', 'jupiter')).toMatchObject({ feeBps: 0, txUnits: 300_000 });
@@ -68,7 +72,11 @@ describe('venues registry', () => {
     expect(getVenue('ethereum', 'sushiswap-v2')).toMatchObject({ feeBps: 30, txUnits: 110_000 });
     expect(getVenue('ethereum', 'curve-tricrypto')).toMatchObject({ feeBps: 4, txUnits: 180_000 });
     expect(CEX_TAKER_FEE_BPS.binance).toBe(10);
-    expect(getVenue('solana', 'binance')).toMatchObject({ kind: 'cex', quoteAsset: 'USDT', txUnits: 0 });
+    expect(getVenue('solana', 'binance')).toMatchObject({
+      kind: 'cex',
+      quoteAsset: 'USDT',
+      txUnits: 0,
+    });
     expect(getVenue('ethereum', 'coinbase').quoteAsset).toBe('USD');
     expect(getVenue('ethereum', 'kraken').quoteAsset).toBe('USD');
   });
@@ -86,9 +94,15 @@ describe('venues registry', () => {
     expect(isDex(getVenue('solana', 'orca'))).toBe(true);
     expect(isCex(getVenue('solana', 'orca'))).toBe(false);
     expect(isCex(getVenue('solana', 'kraken'))).toBe(true);
-    expect(executionClassFor(getVenue('solana', 'orca'), getVenue('solana', 'raydium'))).toBe('atomic');
-    expect(executionClassFor(getVenue('solana', 'orca'), getVenue('solana', 'binance'))).toBe('inventory');
-    expect(executionClassFor(getVenue('solana', 'binance'), getVenue('solana', 'kraken'))).toBe('inventory');
+    expect(executionClassFor(getVenue('solana', 'orca'), getVenue('solana', 'raydium'))).toBe(
+      'atomic',
+    );
+    expect(executionClassFor(getVenue('solana', 'orca'), getVenue('solana', 'binance'))).toBe(
+      'inventory',
+    );
+    expect(executionClassFor(getVenue('solana', 'binance'), getVenue('solana', 'kraken'))).toBe(
+      'inventory',
+    );
   });
 
   it('applies fee overrides without mutating the registry', () => {

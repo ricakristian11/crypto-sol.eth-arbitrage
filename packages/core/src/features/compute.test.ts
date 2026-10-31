@@ -48,7 +48,12 @@ describe('computeFeatures', () => {
   it('vol_20 is the population std of 1-sample mid returns in bps', () => {
     const h = new History('solana', 10);
     for (const [i, mid] of [100, 101, 101].entries()) {
-      h.push(snapshot(i * 1_000, [quote('raydium', mid, { feeBps: 0 }), quote('orca', mid, { feeBps: 0 })]));
+      h.push(
+        snapshot(i * 1_000, [
+          quote('raydium', mid, { feeBps: 0 }),
+          quote('orca', mid, { feeBps: 0 }),
+        ]),
+      );
     }
     const f = computeFeatures(h, 'raydium->orca', 2_000)!;
     // returns [100, 0] bps → mean 50, std 50
@@ -60,29 +65,56 @@ describe('computeFeatures', () => {
   it('never looks ahead: later samples do not change the features at an earlier time', () => {
     const h = series();
     const before = computeFeatures(h, 'raydium->orca', NOW)!;
-    h.push(snapshot(NOW + 1_000, [quote('raydium', 100, { feeBps: 0 }), quote('orca', 250, { feeBps: 0 })]));
-    h.push(snapshot(NOW + 2_000, [quote('raydium', 100, { feeBps: 0 }), quote('orca', 10, { feeBps: 0 })]));
+    h.push(
+      snapshot(NOW + 1_000, [
+        quote('raydium', 100, { feeBps: 0 }),
+        quote('orca', 250, { feeBps: 0 }),
+      ]),
+    );
+    h.push(
+      snapshot(NOW + 2_000, [
+        quote('raydium', 100, { feeBps: 0 }),
+        quote('orca', 10, { feeBps: 0 }),
+      ]),
+    );
     expect(computeFeatures(h, 'raydium->orca', NOW)).toEqual(before);
     // between samples only the clock-relative features move
-    expect(computeFeatures(h, 'raydium->orca', NOW + 500)).toEqual({ ...before, quote_age_ms: 500, secs_since_last_opp: 1.5 });
+    expect(computeFeatures(h, 'raydium->orca', NOW + 500)).toEqual({
+      ...before,
+      quote_age_ms: 500,
+      secs_since_last_opp: 1.5,
+    });
     const later = computeFeatures(h, 'raydium->orca', NOW + 1_000)!;
     expect(later.spread_bps).toBeCloseTo(15_000, 6);
   });
 
   it('secs_since_last_opp uses the known timestamp, else the last positive-net sample, else the cap', () => {
     const h = series();
-    expect(computeFeatures(h, 'raydium->orca', NOW, { lastOppTs: NOW - 90_000 })!.secs_since_last_opp).toBe(90);
-    expect(computeFeatures(h, 'raydium->orca', NOW, { lastOppTs: NOW - 1e9 })!.secs_since_last_opp).toBe(SECS_SINCE_LAST_OPP_CAP);
+    expect(
+      computeFeatures(h, 'raydium->orca', NOW, { lastOppTs: NOW - 90_000 })!.secs_since_last_opp,
+    ).toBe(90);
+    expect(
+      computeFeatures(h, 'raydium->orca', NOW, { lastOppTs: NOW - 1e9 })!.secs_since_last_opp,
+    ).toBe(SECS_SINCE_LAST_OPP_CAP);
     // a known timestamp in the future is ignored (no look-ahead)
-    expect(computeFeatures(h, 'raydium->orca', NOW, { lastOppTs: NOW + 1 })!.secs_since_last_opp).toBe(1);
+    expect(
+      computeFeatures(h, 'raydium->orca', NOW, { lastOppTs: NOW + 1 })!.secs_since_last_opp,
+    ).toBe(1);
     // orca → raydium never had a positive net
-    expect(computeFeatures(h, 'orca->raydium', NOW)!.secs_since_last_opp).toBe(SECS_SINCE_LAST_OPP_CAP);
+    expect(computeFeatures(h, 'orca->raydium', NOW)!.secs_since_last_opp).toBe(
+      SECS_SINCE_LAST_OPP_CAP,
+    );
     expect(computeFeatures(h, 'orca->raydium', NOW)!.net_bps).toBeLessThan(0);
   });
 
   it('quote_age_ms is the age of the older leg and lr_pred_bps defaults to 0', () => {
     const h = new History('solana', 10);
-    h.push(snapshot(NOW, [quote('raydium', 100, { ts: NOW - 1_500 }), quote('orca', 100, { ts: NOW - 200 })]));
+    h.push(
+      snapshot(NOW, [
+        quote('raydium', 100, { ts: NOW - 1_500 }),
+        quote('orca', 100, { ts: NOW - 200 }),
+      ]),
+    );
     const f = computeFeatures(h, 'raydium->orca', NOW)!;
     expect(f.quote_age_ms).toBe(1_500);
     expect(f.lr_pred_bps).toBe(0);
@@ -100,10 +132,19 @@ describe('computeFeatures', () => {
 
   it('honours notional and rebalance options (inventory pair)', () => {
     const h = series();
-    const a = computeFeatures(h, 'binance->orca', NOW, { notionalUsd: 1_000, rebalanceCostBps: 0 })!;
-    const b = computeFeatures(h, 'binance->orca', NOW, { notionalUsd: 1_000, rebalanceCostBps: 10 })!;
+    const a = computeFeatures(h, 'binance->orca', NOW, {
+      notionalUsd: 1_000,
+      rebalanceCostBps: 0,
+    })!;
+    const b = computeFeatures(h, 'binance->orca', NOW, {
+      notionalUsd: 1_000,
+      rebalanceCostBps: 10,
+    })!;
     expect(a.net_bps - b.net_bps).toBeCloseTo(10, 9);
-    const c = computeFeatures(h, 'binance->orca', NOW, { notionalUsd: 10_000, rebalanceCostBps: 0 })!;
+    const c = computeFeatures(h, 'binance->orca', NOW, {
+      notionalUsd: 10_000,
+      rebalanceCostBps: 0,
+    })!;
     expect(c.gas_bps).toBeCloseTo(a.gas_bps / 10, 9);
   });
 });

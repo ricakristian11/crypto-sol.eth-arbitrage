@@ -55,7 +55,8 @@ function numberToDecimalString(value: number): string {
  */
 export function parseUnits(value: string | number, decimals: number): bigint {
   assertDecimals(decimals);
-  const str = typeof value === 'number' ? numberToDecimalString(value) : expandExponent(value.trim());
+  const str =
+    typeof value === 'number' ? numberToDecimalString(value) : expandExponent(value.trim());
   const m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(str);
   const intPart = m?.[2] ?? '';
   const fracPart = m?.[3] ?? '';
@@ -70,7 +71,10 @@ export function parseUnits(value: string | number, decimals: number): bigint {
 /** Formats smallest units as a decimal string, trimming trailing zeros; truncates to `maxFractionDigits`. */
 export function formatUnits(amount: bigint, decimals: number, maxFractionDigits?: number): string {
   assertDecimals(decimals);
-  if (maxFractionDigits !== undefined && (!Number.isInteger(maxFractionDigits) || maxFractionDigits < 0)) {
+  if (
+    maxFractionDigits !== undefined &&
+    (!Number.isInteger(maxFractionDigits) || maxFractionDigits < 0)
+  ) {
     throw new MoneyError(`invalid maxFractionDigits: ${String(maxFractionDigits)}`);
   }
   const negative = amount < 0n;
@@ -89,13 +93,13 @@ export function floorDiv(a: bigint, b: bigint): bigint {
   if (b === 0n) throw new MoneyError('division by zero');
   const q = a / b;
   const r = a % b;
-  return r !== 0n && (r < 0n) !== (b < 0n) ? q - 1n : q;
+  return r !== 0n && r < 0n !== b < 0n ? q - 1n : q;
 }
 
 /** Division rounded half away from zero. */
 export function divRound(a: bigint, b: bigint): bigint {
   if (b === 0n) throw new MoneyError('division by zero');
-  const negative = (a < 0n) !== (b < 0n);
+  const negative = a < 0n !== b < 0n;
   const absA = a < 0n ? -a : a;
   const absB = b < 0n ? -b : b;
   const q = (2n * absA + absB) / (2n * absB);
@@ -118,6 +122,9 @@ export function bigintToUsd(amount: bigint, decimals: number, priceUsd: number):
   assertFinite(priceUsd, 'priceUsd');
   return Number(formatUnits(amount, decimals)) * priceUsd;
 }
+
+/** ARCHITECTURE §3.1 name for `bigintToUsd`: `toUsd(amount, decimals, priceUsd)`. */
+export const toUsd = bigintToUsd;
 
 /** USD → smallest units of a token priced at `priceUsd`; truncates toward zero. */
 export function usdToUnits(usd: number, decimals: number, priceUsd: number): bigint {

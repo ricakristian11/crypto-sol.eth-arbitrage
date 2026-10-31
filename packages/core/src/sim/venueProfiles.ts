@@ -23,19 +23,27 @@ import type { VenueId } from '../venues.js';
  * - A venue occasionally goes stale (no update for 1–5 ticks): feed hiccups, rate limits.
  *
  * Tuned defaults and what they produce (sim/session.test.ts, 2 simulated hours at 1 s ticks, $1 000
- * notional, minNetBps 5, lr threshold 2 bps, paper defaults from paper/config.ts):
+ * notional, minNetBps 5, lr threshold 2 bps, paper defaults from paper/config.ts, seeds
+ * 42 / 7 / 123 / 2024 / 1 / 99):
  *
- * - Solana: 600 ms latency, fill failure 0.30 + 0.01 × expected net bps (cap 0.60), i.e. ≈ 0.40–0.50 on
- *   the 5–20 bps spreads the paper searcher actually takes. Seeds 42 / 7 / 123 / 2024 / 1 / 99 give
- *   108–187 trades, win rate 0.46–0.56 and +$55…+$120 realised PnL: inside the 0.40–0.80 band with
- *   margin. Filled Solana trades almost always win (the 600 ms re-pricing rarely erases a 5–15 s
- *   dislocation), so the win rate is essentially one minus the fill-failure rate.
+ * - Solana: 600 ms latency, fill failure 0.25 + 0.01 × expected net bps (cap 0.55), i.e. a realised
+ *   failure rate of 0.38–0.47 on the 5–20 bps spreads the paper searcher actually takes. The six seeds
+ *   give 150–253 trades, win rate 0.51–0.57 (seed 42: 165 trades, 0.57, +$124) and +$87…+$178 realised
+ *   PnL: inside the 50–65 % band of ARCHITECTURE §3.5. Filled Solana trades win 95–99 % of the time (the
+ *   600 ms re-pricing rarely erases a 2–15 s dislocation; shortening the half-life floor to 0.5 s moves
+ *   that figure by only 1–3 points), so the Solana win rate is essentially one minus the fill-failure
+ *   rate, and the band is a statement about that researched parameter, not about the gate: with the
+ *   regression gate disabled the Solana win rate changes by at most a few points.
  * - Ethereum: 12 s latency (one block), fill failure 0.40 + 0.015 × expected net bps (cap 0.80). Both
  *   legs are re-priced a full block later, DEX pools only move on block boundaries and non-integrated
  *   searchers land 0.20–0.50 of contested opportunities, so a non-integrated paper searcher loses:
- *   25–50 trades, win rate 0.05–0.20, −$30…−$80 PnL per 2 h over the same seeds. This is the honest
- *   research outcome rather than a tuning failure, and the session test asserts it (win rate < 0.40,
- *   ≥ 40 % of trades failed) instead of forcing the band. The 0.40–0.80 band is a Solana statement.
+ *   26–49 trades, win rate 0.00–0.16, −$37…−$78 PnL per 2 h over the same seeds. Here the gate matters:
+ *   it trades about a quarter of the gate-less opportunities and loses 2–5× less per considered
+ *   opportunity. This is the honest research outcome rather than a tuning failure, and the session
+ *   test asserts it (win rate < 0.40, ≥ 40 % of trades failed) instead of forcing the band.
+ * - The execution-aware backtest (`backtest(..., { execution })`) reproduces the paper win rate on the
+ *   same snapshots (Solana ≈ 0.49–0.52 vs paper 0.51–0.57, Ethereum ≈ 0.13–0.18 vs paper 0.00–0.16),
+ *   while the raw re-priced score is an upper bound (0.95 / 0.6) that no searcher realises.
  */
 export interface VenueProfile {
   basisMeanBps: number;
@@ -50,6 +58,7 @@ export interface VenueProfile {
   /** Fee actually charged by the route when the reported fee differs (Jupiter). */
   chargedFeeBps?: number;
   staleProbPerTick: number;
+  /** A stale run lasts 1..staleTicksMax ticks (exclusive upper bound on the extra ticks); ≤ 0 means 1 tick. */
   staleTicksMax: number;
   /** Relative frequency with which dislocations hit this venue. */
   dislocationWeight: number;
@@ -126,7 +135,12 @@ function cex(spreadBps: number, topOfBookUsd: number, basisVolBps: number): Venu
   };
 }
 
-function dex(tvlUsd: number, basisMeanBps: number, basisVolBps: number, weight: number): VenueProfile {
+function dex(
+  tvlUsd: number,
+  basisMeanBps: number,
+  basisVolBps: number,
+  weight: number,
+): VenueProfile {
   return {
     basisMeanBps,
     basisThetaPerSec: 0.15,

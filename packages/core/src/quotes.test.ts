@@ -1,20 +1,52 @@
 import { describe, expect, it } from 'vitest';
 import { MoneyError } from './errors.js';
-import { quoteFromCexTick, quoteFromDexAmounts, quoteFromDexMid, referenceMid, type QuoteMeta } from './quotes.js';
+import {
+  quoteFromCexTick,
+  quoteFromDexAmounts,
+  quoteFromDexMid,
+  referenceMid,
+  type QuoteMeta,
+} from './quotes.js';
 
-const meta: QuoteMeta = { venue: 'binance', chain: 'solana', pair: 'SOL/USDC', ts: 123, source: 'live', latencyMs: 40 };
+const meta: QuoteMeta = {
+  venue: 'binance',
+  chain: 'solana',
+  pair: 'SOL/USDC',
+  ts: 123,
+  source: 'live',
+  latencyMs: 40,
+};
 const depth = { topOfBookUsd: 50_000, slippageBpsPer10k: 3 };
 
 describe('quoteFromCexTick', () => {
-  it('buys at the ask plus taker fee and sells at the bid minus taker fee', () => {
+  it('buys at ask / (1 − fee) and sells at bid × (1 − fee)', () => {
     const q = quoteFromCexTick({ bid: 99.99, ask: 100.01 }, 1_000, 10, depth, meta);
     expect(q.mid).toBeCloseTo(100, 12);
     expect(q.bid).toBe(99.99);
     expect(q.ask).toBe(100.01);
-    expect(q.buyPrice).toBeCloseTo(100.01 * 1.001, 12);
+    expect(q.buyPrice).toBeCloseTo(100.01 / 0.999, 12);
     expect(q.sellPrice).toBeCloseTo(99.99 * 0.999, 12);
-    expect(q.fee).toEqual({ lpOrTakerBps: 10, networkFeeUsd: 0, impactBps: expect.closeTo(1, 9) as number });
-    expect(q).toMatchObject({ venue: 'binance', chain: 'solana', pair: 'SOL/USDC', ts: 123, source: 'live', latencyMs: 40 });
+    // $1 000 at a 90 bps taker fee buys 1 000 × 0.991 / 100 base, i.e. an effective 100.9082, not 100.90
+    const coinbase = quoteFromCexTick({ bid: 100, ask: 100 }, 1_000, 90, depth, meta);
+    expect(coinbase.buyPrice).toBeCloseTo(100 / 0.991, 12);
+    expect(1_000 / coinbase.buyPrice).toBeCloseTo((1_000 * (1 - 0.009)) / 100, 12);
+    expect(coinbase.buyPrice).toBeGreaterThan(100.9);
+    expect(() => quoteFromCexTick({ bid: 100, ask: 100 }, 1, 10_000, depth, meta)).toThrow(
+      MoneyError,
+    );
+    expect(q.fee).toEqual({
+      lpOrTakerBps: 10,
+      networkFeeUsd: 0,
+      impactBps: expect.closeTo(1, 9) as number,
+    });
+    expect(q).toMatchObject({
+      venue: 'binance',
+      chain: 'solana',
+      pair: 'SOL/USDC',
+      ts: 123,
+      source: 'live',
+      latencyMs: 40,
+    });
   });
 
   it('adds linear slippage beyond the top of book', () => {
@@ -26,9 +58,13 @@ describe('quoteFromCexTick', () => {
   });
 
   it('rejects invalid ticks', () => {
-    expect(() => quoteFromCexTick({ bid: 100.02, ask: 100.01 }, 1, 0, depth, meta)).toThrow(MoneyError);
+    expect(() => quoteFromCexTick({ bid: 100.02, ask: 100.01 }, 1, 0, depth, meta)).toThrow(
+      MoneyError,
+    );
     expect(() => quoteFromCexTick({ bid: 0, ask: 1 }, 1, 0, depth, meta)).toThrow(MoneyError);
-    expect(() => quoteFromCexTick({ bid: Number.NaN, ask: 1 }, 1, 0, depth, meta)).toThrow(MoneyError);
+    expect(() => quoteFromCexTick({ bid: Number.NaN, ask: 1 }, 1, 0, depth, meta)).toThrow(
+      MoneyError,
+    );
   });
 });
 
@@ -54,7 +90,16 @@ describe('quoteFromDexMid', () => {
   });
 
   it('carries a hidden route fee in the impact figure (Jupiter reports 0 bps)', () => {
-    const q = quoteFromDexMid(100, 20_000_000, 0, 1_000, 0.05, dec, { ...dexMeta, venue: 'jupiter' }, { chargedFeeBps: 20 });
+    const q = quoteFromDexMid(
+      100,
+      20_000_000,
+      0,
+      1_000,
+      0.05,
+      dec,
+      { ...dexMeta, venue: 'jupiter' },
+      { chargedFeeBps: 20 },
+    );
     expect(q.fee.lpOrTakerBps).toBe(0);
     expect(q.buyPrice).toBeGreaterThan(100 * 1.002);
     expect(q.fee.impactBps).toBeGreaterThan(20);
@@ -70,7 +115,13 @@ describe('quoteFromDexMid', () => {
 
 describe('quoteFromDexAmounts', () => {
   const dec = { base: 18, quote: 6 };
-  const ethMeta: QuoteMeta = { venue: 'uniswap-v3-500', chain: 'ethereum', pair: 'ETH/USDC', ts: 1, source: 'live' };
+  const ethMeta: QuoteMeta = {
+    venue: 'uniswap-v3-500',
+    chain: 'ethereum',
+    pair: 'ETH/USDC',
+    ts: 1,
+    source: 'live',
+  };
 
   it('derives effective prices straight from quoter amounts', () => {
     const q = quoteFromDexAmounts(
@@ -92,7 +143,7 @@ describe('quoteFromDexAmounts', () => {
     expect(q.fee.networkFeeUsd).toBe(0.9);
     expect(q.fee.lpOrTakerBps).toBe(5);
     // fee-stripped impact: buy (3000/0.998 × 0.9995 / 3000 − 1), sell (1 − 2994 / 0.9995 / 3000)
-    const buyImpact = ((3_000 / 0.998) * 0.9995 / 3_000 - 1) * 10_000;
+    const buyImpact = (((3_000 / 0.998) * 0.9995) / 3_000 - 1) * 10_000;
     const sellImpact = (1 - 2_994 / 0.9995 / 3_000) * 10_000;
     expect(q.fee.impactBps).toBeCloseTo((buyImpact + sellImpact) / 2, 9);
     expect(q.latencyMs).toBeUndefined();
@@ -108,14 +159,21 @@ describe('quoteFromDexAmounts', () => {
     const q = quoteFromDexAmounts(amounts, dec, 0, 5, ethMeta);
     const feeFactor = 1 - 5 / 10_000;
     expect(q.mid).toBeCloseTo(((3_000 / 0.998) * feeFactor + 2_994 / feeFactor) / 2, 9);
-    expect(() => quoteFromDexAmounts({ ...amounts, amountOutBuy: 0n }, dec, 0, 5, ethMeta)).toThrow(MoneyError);
-    expect(() => quoteFromDexAmounts({ ...amounts, mid: -1 }, dec, 0, 5, ethMeta)).toThrow(MoneyError);
+    expect(() => quoteFromDexAmounts({ ...amounts, amountOutBuy: 0n }, dec, 0, 5, ethMeta)).toThrow(
+      MoneyError,
+    );
+    expect(() => quoteFromDexAmounts({ ...amounts, mid: -1 }, dec, 0, 5, ethMeta)).toThrow(
+      MoneyError,
+    );
   });
 });
 
 describe('referenceMid', () => {
   it('is the median of finite positive mids', () => {
-    const q = (mid: number) => ({ ...quoteFromCexTick({ bid: 1, ask: 1 }, 1, 0, depth, meta), mid });
+    const q = (mid: number) => ({
+      ...quoteFromCexTick({ bid: 1, ask: 1 }, 1, 0, depth, meta),
+      mid,
+    });
     expect(referenceMid([])).toBeNull();
     expect(referenceMid([q(3), q(1), q(2)])).toBe(2);
     expect(referenceMid([q(4), q(1), q(2), q(3)])).toBe(2.5);

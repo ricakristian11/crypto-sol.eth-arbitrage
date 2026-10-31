@@ -5,7 +5,8 @@
 import { z } from 'zod';
 import { FEATURE_NAMES } from './features/names.js';
 import { PatternRuleSchema } from './rules/schema.js';
-import type { Opportunity, PaperState, PaperTrade, VenueBalance } from './types.js';
+import type { Opportunity, PairStats, PaperState, PaperTrade, VenueBalance } from './types.js';
+import { ETHEREUM_VENUE_IDS, SOLANA_VENUE_IDS } from './venues.js';
 
 export const bigintString = z.string().regex(/^-?\d+$/, 'expected a decimal integer string');
 const finite = z.number().refine((v) => Number.isFinite(v), { message: 'must be a finite number' });
@@ -22,6 +23,18 @@ export const AppEnvSchema = z.enum(['dev', 'beta', 'prod']);
 export const DataSourceSchema = z.enum(['live', 'simulated', 'mixed', 'down']);
 export const PatternStatusSchema = z.enum(['candidate', 'active', 'rejected']);
 export const FeatureNameSchema = z.enum(FEATURE_NAMES);
+export const VenueIdSchema = z.enum([
+  ...new Set<string>([...SOLANA_VENUE_IDS, ...ETHEREUM_VENUE_IDS]),
+] as [string, ...string[]]);
+
+/** `?chain=` on every chain-scoped route (defaults to the active chain when absent). */
+export const ChainQueryWireSchema = z.object({ chain: ChainSchema.optional() });
+export type ChainQueryWire = z.infer<typeof ChainQueryWireSchema>;
+/** GET /api/paper/trades?limit=&chain= (query strings arrive as strings, hence coerce). */
+export const TradesQueryWireSchema = ChainQueryWireSchema.extend({
+  limit: z.coerce.number().int().positive().max(10_000).optional(),
+});
+export type TradesQueryWire = z.infer<typeof TradesQueryWireSchema>;
 
 export const VenueQuoteWireSchema = z.object({
   venue: z.string().min(1),
@@ -38,6 +51,9 @@ export const VenueQuoteWireSchema = z.object({
   latencyMs: finite.optional(),
 });
 export type VenueQuoteWire = z.infer<typeof VenueQuoteWireSchema>;
+/** GET /api/prices response. */
+export const PricesWireSchema = z.array(VenueQuoteWireSchema);
+export type PricesWire = z.infer<typeof PricesWireSchema>;
 
 export const OpportunityFeesWireSchema = z.object({
   buyLpOrTakerUsd: finite,
@@ -101,10 +117,18 @@ export const PaperTradeWireSchema = z.object({
   settledTs: finite,
 });
 export type PaperTradeWire = z.infer<typeof PaperTradeWireSchema>;
+/** GET /api/paper/trades response. */
+export const PaperTradesWireSchema = z.array(PaperTradeWireSchema);
+export type PaperTradesWire = z.infer<typeof PaperTradesWireSchema>;
 
 export const VenueBalanceWireSchema = z.object({ base: bigintString, quote: bigintString });
 
-export const PairStatsWireSchema = z.object({ n: finite, hitRate: finite, totalNetUsd: finite, avgNetBps: finite });
+export const PairStatsWireSchema = z.object({
+  n: finite,
+  hitRate: finite,
+  totalNetUsd: finite,
+  avgNetBps: finite,
+});
 
 export const PaperMetricsWireSchema = z.object({
   trades: finite,
@@ -168,6 +192,77 @@ export const PatternWireSchema = z.object({
   reason: z.string().optional(),
 });
 export type PatternWire = z.infer<typeof PatternWireSchema>;
+
+// ---- market digest: the only thing the LLM miner sees (docs/LLM_PATTERNS.md, docs/SECURITY.md §3.6) ----
+
+const stats = z.object({ mean: finite, std: finite, max: finite });
+
+export const PairDigestSchema = z.object({
+  buyVenue: VenueIdSchema,
+  sellVenue: VenueIdSchema,
+  executionClass: ExecutionClassSchema,
+  /** Samples (history snapshots with both quotes) behind the statistics. */
+  samples: finite,
+  /** Raw mid-to-mid dislocation in bps. */
+  midSpreadBps: stats,
+  /** Net of all fees, impact and rebalance cost, in bps of notional. */
+  netBps: stats,
+  /** Mean fee hurdle: the mid spread at which net = 0. */
+  breakevenBps: finite,
+  /** Samples with net > 0 and with net > minNetBps. */
+  positiveNet: finite,
+  aboveMinNet: finite,
+});
+export type PairDigestWire = z.infer<typeof PairDigestSchema>;
+
+export const TradeDigestSchema = z.object({
+  buyVenue: VenueIdSchema,
+  sellVenue: VenueIdSchema,
+  executionClass: ExecutionClassSchema,
+  status: TradeStatusSchema,
+  expectedNetBps: finite,
+  realizedNetBps: finite,
+  latencyMs: finite,
+  hourUtc: finite,
+});
+export type TradeDigestWire = z.infer<typeof TradeDigestSchema>;
+
+/**
+ * Closed, numbers-and-enums-only summary of a chain's recent market and paper history. Every string is
+ * a member of a registry enum (Chain, VenueId, ExecutionClass, TradeStatus, FeatureName); no free text
+ * from any feed or model output can appear, which `digest.test.ts` asserts on the serialised JSON.
+ */
+export const MarketDigestSchema = z.object({
+  chain: ChainSchema,
+  /** History window: number of snapshots and its time span. */
+  windowSamples: finite,
+  fromTs: finite,
+  toTs: finite,
+  notionalUsd: finite,
+  minNetBps: finite,
+  rebalanceCostBps: finite,
+  pairs: z.array(PairDigestSchema),
+  /** Positive-net observations (all pairs) per UTC hour, index 0..23. */
+  hourUtcProfile: z.array(finite).length(24),
+  trades: z.object({
+    total: finite,
+    filled: finite,
+    reverted: finite,
+    failed: finite,
+    wins: finite,
+    realizedNetUsd: finite,
+    recent: z.array(TradeDigestSchema),
+  }),
+  signal: z
+    .object({
+      coefficients: z.record(FeatureNameSchema, finite),
+      intercept: finite,
+      metrics: z.object({ n: finite, oosHitRate: finite, mae: finite, r2: finite }),
+    })
+    .nullable(),
+  features: z.array(FeatureNameSchema),
+});
+export type MarketDigestWire = z.infer<typeof MarketDigestSchema>;
 
 export const SignalsWireSchema = z.object({
   chain: ChainSchema,
@@ -267,7 +362,10 @@ export const WsEnvelopeSchema = z.discriminatedUnion('type', [
 export type WsEnvelope = z.infer<typeof WsEnvelopeSchema>;
 export type WsEnvelopeType = WsEnvelope['type'];
 
-export const ClientHelloSchema = z.object({ type: z.literal('hello'), chain: ChainSchema.optional() });
+export const ClientHelloSchema = z.object({
+  type: z.literal('hello'),
+  chain: ChainSchema.optional(),
+});
 export type ClientHello = z.infer<typeof ClientHelloSchema>;
 export const ClientMessageSchema = ClientHelloSchema;
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -306,21 +404,27 @@ export function paperTradeFromWire(wire: PaperTradeWire): PaperTrade {
   };
 }
 
-function metricsCopy<T extends { byPair: Record<string, { n: number; hitRate: number; totalNetUsd: number; avgNetBps: number }> }>(m: T): T {
-  const byPair: Record<string, { n: number; hitRate: number; totalNetUsd: number; avgNetBps: number }> = {};
+function metricsCopy<T extends { byPair: Record<string, PairStats> }>(m: T): T {
+  const byPair: Record<string, PairStats> = {};
   for (const [k, v] of Object.entries(m.byPair)) byPair[k] = { ...v };
   return { ...m, byPair };
 }
 
-function balancesToWire(balances: Record<string, VenueBalance>): Record<string, { base: string; quote: string }> {
+function balancesToWire(
+  balances: Record<string, VenueBalance>,
+): Record<string, { base: string; quote: string }> {
   const out: Record<string, { base: string; quote: string }> = {};
-  for (const [venue, b] of Object.entries(balances)) out[venue] = { base: b.base.toString(), quote: b.quote.toString() };
+  for (const [venue, b] of Object.entries(balances))
+    out[venue] = { base: b.base.toString(), quote: b.quote.toString() };
   return out;
 }
 
-function balancesFromWire(balances: Record<string, { base: string; quote: string }>): Record<string, VenueBalance> {
+function balancesFromWire(
+  balances: Record<string, { base: string; quote: string }>,
+): Record<string, VenueBalance> {
   const out: Record<string, VenueBalance> = {};
-  for (const [venue, b] of Object.entries(balances)) out[venue] = { base: BigInt(b.base), quote: BigInt(b.quote) };
+  for (const [venue, b] of Object.entries(balances))
+    out[venue] = { base: BigInt(b.base), quote: BigInt(b.quote) };
   return out;
 }
 
@@ -349,7 +453,9 @@ export function paperStateFromWire(wire: PaperStateWire): PaperState {
 export function toWire(value: Opportunity): OpportunityWire;
 export function toWire(value: PaperTrade): PaperTradeWire;
 export function toWire(value: PaperState): PaperStateWire;
-export function toWire(value: Opportunity | PaperTrade | PaperState): OpportunityWire | PaperTradeWire | PaperStateWire {
+export function toWire(
+  value: Opportunity | PaperTrade | PaperState,
+): OpportunityWire | PaperTradeWire | PaperStateWire {
   if ('balances' in value) return paperStateToWire(value);
   if ('status' in value) return paperTradeToWire(value);
   return opportunityToWire(value);
@@ -358,7 +464,9 @@ export function toWire(value: Opportunity | PaperTrade | PaperState): Opportunit
 export function fromWire(value: OpportunityWire): Opportunity;
 export function fromWire(value: PaperTradeWire): PaperTrade;
 export function fromWire(value: PaperStateWire): PaperState;
-export function fromWire(value: OpportunityWire | PaperTradeWire | PaperStateWire): Opportunity | PaperTrade | PaperState {
+export function fromWire(
+  value: OpportunityWire | PaperTradeWire | PaperStateWire,
+): Opportunity | PaperTrade | PaperState {
   if ('balances' in value) return paperStateFromWire(value);
   if ('status' in value) return paperTradeFromWire(value);
   return opportunityFromWire(value);

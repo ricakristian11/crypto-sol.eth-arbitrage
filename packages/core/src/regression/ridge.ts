@@ -1,4 +1,14 @@
-import { addDiagonal, at, matmul, matvec, row, solve, transpose, type Matrix, type Vector } from './linalg.js';
+import {
+  addDiagonal,
+  at,
+  matmul,
+  matvec,
+  row,
+  solve,
+  transpose,
+  type Matrix,
+  type Vector,
+} from './linalg.js';
 
 export interface RidgeModel {
   /** Coefficients on standardised features (comparable across features). */
@@ -69,7 +79,8 @@ export function fitRidge(x: Matrix, y: Vector, lambda: number): RidgeModel {
 }
 
 export function predict(model: RidgeModel, features: readonly number[]): number {
-  if (features.length !== model.coefficients.length) throw new RangeError('predict: wrong feature count');
+  if (features.length !== model.coefficients.length)
+    throw new RangeError('predict: wrong feature count');
   let s = model.intercept;
   for (let j = 0; j < features.length; j += 1) {
     s += at(model.coefficients, j) * ((at(features, j) - at(model.means, j)) / at(model.stds, j));

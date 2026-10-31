@@ -83,7 +83,12 @@ export function computeFeatures(
     const buy = findQuote(snap.quotes, parsed.buyVenue);
     const sell = findQuote(snap.quotes, parsed.sellVenue);
     if (buy === undefined || sell === undefined) continue;
-    const opp = evaluatePair(buy, sell, { notionalUsd, rebalanceCostBps, executionClass, now: snap.ts });
+    const opp = evaluatePair(buy, sell, {
+      notionalUsd,
+      rebalanceCostBps,
+      executionClass,
+      now: snap.ts,
+    });
     samples.push({
       ts: snap.ts,
       spreadBps: opp.grossBps,
@@ -105,7 +110,8 @@ export function computeFeatures(
   const prev1 = samples[samples.length - 2];
   const ret1 = prev1 === undefined ? 0 : (current.mid / prev1.mid - 1) * 10_000;
   const prev5 = samples[Math.max(0, samples.length - 1 - MEAN_WINDOW)];
-  const ret5 = prev5 === undefined || prev5 === current ? 0 : (current.mid / prev5.mid - 1) * 10_000;
+  const ret5 =
+    prev5 === undefined || prev5 === current ? 0 : (current.mid / prev5.mid - 1) * 10_000;
   const returns20: number[] = [];
   for (let i = 1; i < recent20.length; i += 1) {
     const a = recent20[i - 1];

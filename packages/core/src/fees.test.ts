@@ -18,15 +18,17 @@ import { getVenue } from './venues.js';
 
 describe('solana network fee', () => {
   it('is signatures × 5000 + ceil(cuLimit × cuPrice / 1e6) + tip', () => {
-    expect(solanaNetworkFeeLamports({ signatures: 1, cuLimit: 60_000, cuPriceMicroLamports: 0n })).toBe(5_000n);
+    expect(
+      solanaNetworkFeeLamports({ signatures: 1, cuLimit: 60_000, cuPriceMicroLamports: 0n }),
+    ).toBe(5_000n);
     // 180_000 × 20_000 / 1e6 = 3_600 lamports exactly
     expect(
       solanaNetworkFeeLamports({ signatures: 1, cuLimit: 180_000, cuPriceMicroLamports: 20_000n }),
     ).toBe(8_600n);
     // ceil: 300_000 × 1 / 1e6 = 0.3 → 1
-    expect(solanaNetworkFeeLamports({ signatures: 2, cuLimit: 300_000, cuPriceMicroLamports: 1n })).toBe(
-      10_001n,
-    );
+    expect(
+      solanaNetworkFeeLamports({ signatures: 2, cuLimit: 300_000, cuPriceMicroLamports: 1n }),
+    ).toBe(10_001n);
     expect(
       solanaNetworkFeeLamports({
         signatures: 1,
@@ -35,12 +37,12 @@ describe('solana network fee', () => {
         jitoTipLamports: 10_000n,
       }),
     ).toBe(5_000n + 60_000n + 10_000n);
-    expect(() => solanaNetworkFeeLamports({ signatures: -1, cuLimit: 1, cuPriceMicroLamports: 1n })).toThrow(
-      MoneyError,
-    );
-    expect(() => solanaNetworkFeeLamports({ signatures: 1, cuLimit: 1, cuPriceMicroLamports: -1n })).toThrow(
-      MoneyError,
-    );
+    expect(() =>
+      solanaNetworkFeeLamports({ signatures: -1, cuLimit: 1, cuPriceMicroLamports: 1n }),
+    ).toThrow(MoneyError);
+    expect(() =>
+      solanaNetworkFeeLamports({ signatures: 1, cuLimit: 1, cuPriceMicroLamports: -1n }),
+    ).toThrow(MoneyError);
   });
 
   it('converts lamports to USD at the SOL mid', () => {
@@ -60,12 +62,12 @@ describe('ethereum network fee', () => {
     expect(fee).toBe(130_000n * 2_500_000_000n);
     expect(weiToUsd(fee, 3_000)).toBeCloseTo(0.975, 9);
     expect(gweiToWei(0.01)).toBe(10_000_000n);
-    expect(() => ethereumNetworkFeeWei({ gasUnits: 1.5, baseFeePerGas: 1n, priorityFeePerGas: 1n })).toThrow(
-      MoneyError,
-    );
-    expect(() => ethereumNetworkFeeWei({ gasUnits: 1, baseFeePerGas: -1n, priorityFeePerGas: 1n })).toThrow(
-      MoneyError,
-    );
+    expect(() =>
+      ethereumNetworkFeeWei({ gasUnits: 1.5, baseFeePerGas: 1n, priorityFeePerGas: 1n }),
+    ).toThrow(MoneyError);
+    expect(() =>
+      ethereumNetworkFeeWei({ gasUnits: 1, baseFeePerGas: -1n, priorityFeePerGas: 1n }),
+    ).toThrow(MoneyError);
   });
 
   it('networkFeeUsdFor dispatches on venue kind and chain', () => {
@@ -77,15 +79,23 @@ describe('ethereum network fee', () => {
       jitoTipLamports: 0n,
     } as const;
     expect(networkFeeUsdFor(getVenue('solana', 'binance'), solFee, 150)).toBe(0);
-    expect(networkFeeUsdFor(getVenue('solana', 'orca'), solFee, 150)).toBeCloseTo((8_600 / 1e9) * 150, 12);
+    expect(networkFeeUsdFor(getVenue('solana', 'orca'), solFee, 150)).toBeCloseTo(
+      (8_600 / 1e9) * 150,
+      12,
+    );
     const ethFee = {
       chain: 'ethereum',
       ts: 0,
       baseFeePerGasWei: gweiToWei(2),
       priorityFeePerGasWei: gweiToWei(0.5),
     } as const;
-    expect(networkFeeUsdFor(getVenue('ethereum', 'uniswap-v3-500'), ethFee, 3_000)).toBeCloseTo(0.975, 9);
-    expect(() => networkFeeUsdFor(getVenue('ethereum', 'uniswap-v3-500'), solFee, 3_000)).toThrow(MoneyError);
+    expect(networkFeeUsdFor(getVenue('ethereum', 'uniswap-v3-500'), ethFee, 3_000)).toBeCloseTo(
+      0.975,
+      9,
+    );
+    expect(() => networkFeeUsdFor(getVenue('ethereum', 'uniswap-v3-500'), solFee, 3_000)).toThrow(
+      MoneyError,
+    );
   });
 });
 

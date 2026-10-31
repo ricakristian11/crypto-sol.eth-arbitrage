@@ -2,8 +2,10 @@ import { FEATURE_NAMES, type FeatureName } from './names.js';
 
 /** One-line descriptions used in the LLM market digest so the model knows what each feature means. */
 export const FEATURE_DESCRIPTIONS: Readonly<Record<FeatureName, string>> = {
-  spread_bps: 'Gross spread (bps) between sell-venue effective sell price and buy-venue effective buy price now',
-  net_bps: 'Net profit (bps of notional) after LP/taker fees, impact, network fees and rebalancing, now',
+  spread_bps:
+    'Gross spread (bps) between sell-venue effective sell price and buy-venue effective buy price now',
+  net_bps:
+    'Net profit (bps of notional) after LP/taker fees, impact, network fees and rebalancing, now',
   spread_z_20: 'Z-score of the current gross spread against the last 20 samples of this venue pair',
   spread_mean_5: 'Mean gross spread (bps) over the last 5 samples of this venue pair',
   mid_ret_1: 'Pair reference-mid return over the last sample (bps)',

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { describeFeatureLines, describeFeatures } from './describe.js';
-import { FEATURE_NAMES, REGRESSION_EXCLUDED, REGRESSION_FEATURES, emptyFeatureVector, featuresToArray, isFeatureName } from './names.js';
+import {
+  FEATURE_NAMES,
+  REGRESSION_EXCLUDED,
+  REGRESSION_FEATURES,
+  emptyFeatureVector,
+  featuresToArray,
+  isFeatureName,
+} from './names.js';
 
 describe('feature names', () => {
   it('is the closed set from ARCHITECTURE §3.6', () => {

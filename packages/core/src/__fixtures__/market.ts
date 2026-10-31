@@ -36,7 +36,11 @@ export function quote(venue: string, mid: number, spec: QuoteSpec = {}): VenueQu
   };
 }
 
-export function snapshot(ts: number, quotes: VenueQuote[], chain: Chain = 'solana'): MarketSnapshot {
+export function snapshot(
+  ts: number,
+  quotes: VenueQuote[],
+  chain: Chain = 'solana',
+): MarketSnapshot {
   return { chain, ts, quotes: quotes.map((q) => ({ ...q, ts: q.ts === 0 ? ts : q.ts })) };
 }
 
@@ -48,7 +52,10 @@ export interface OppSpec {
 
 /** Opportunity for buy → sell with the execution class taken from the venue registry. */
 export function opportunity(buy: VenueQuote, sell: VenueQuote, spec: OppSpec = {}): Opportunity {
-  const executionClass = executionClassFor(getVenue(buy.chain, buy.venue), getVenue(sell.chain, sell.venue));
+  const executionClass = executionClassFor(
+    getVenue(buy.chain, buy.venue),
+    getVenue(sell.chain, sell.venue),
+  );
   return evaluatePair(buy, sell, {
     notionalUsd: spec.notionalUsd ?? 1_000,
     rebalanceCostBps: spec.rebalanceCostBps ?? 2,

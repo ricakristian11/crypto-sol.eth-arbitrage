@@ -5,11 +5,22 @@ import { History, realizeExecution } from '../history.js';
 import { parsePaperConfig, type PaperConfigInput } from '../paper/config.js';
 import { PaperEngine } from '../paper/engine.js';
 import { referenceMid } from '../quotes.js';
-import { RidgeSignal, type RidgeSignalOptions, type SignalMetrics } from '../regression/walkForward.js';
+import {
+  RidgeSignal,
+  type RidgeSignalOptions,
+  type SignalMetrics,
+} from '../regression/walkForward.js';
 import { createRng } from '../rng.js';
 import type { PatternRule } from '../rules/schema.js';
 import { gate } from '../strategy.js';
-import type { Chain, GateMode, Opportunity, OpportunitySnapshot, PaperState, PaperTrade } from '../types.js';
+import type {
+  Chain,
+  GateMode,
+  Opportunity,
+  OpportunitySnapshot,
+  PaperState,
+  PaperTrade,
+} from '../types.js';
 import { pairKey } from '../venues.js';
 import { MarketSimulator } from './marketSim.js';
 import type { ProfileOverrides } from './venueProfiles.js';
@@ -115,6 +126,9 @@ export function runSimulatedSession(opts: SessionOptions): SessionResult {
           ts: c.opp.ts,
           notionalUsd: c.opp.notionalUsd,
           netBps: c.opp.netBps,
+          networkFeeBps:
+            ((c.opp.fees.buyNetworkFeeUsd + c.opp.fees.sellNetworkFeeUsd) / c.opp.notionalUsd) *
+            10_000,
           executionClass: c.opp.executionClass,
           features: c.features,
           realizedNetBps: outcome.realizedNetBps,

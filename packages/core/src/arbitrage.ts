@@ -67,7 +67,12 @@ export function evaluatePair(buy: VenueQuote, sell: VenueQuote, cfg: PairEvaluat
   const sellNetworkFeeUsd = sell.fee.networkFeeUsd;
   const rebalanceUsd = cfg.executionClass === 'inventory' ? (n * cfg.rebalanceCostBps) / 10_000 : 0;
   const totalUsd =
-    buyLpOrTakerUsd + sellLpOrTakerUsd + buyNetworkFeeUsd + sellNetworkFeeUsd + impactUsd + rebalanceUsd;
+    buyLpOrTakerUsd +
+    sellLpOrTakerUsd +
+    buyNetworkFeeUsd +
+    sellNetworkFeeUsd +
+    impactUsd +
+    rebalanceUsd;
 
   const netUsd = grossOut - n - buyNetworkFeeUsd - sellNetworkFeeUsd - rebalanceUsd;
   const netBps = (netUsd / n) * 10_000;
@@ -108,7 +113,10 @@ export function isFreshQuote(quote: VenueQuote, now: number, maxQuoteAgeMs: numb
  * All ordered venue pairs on the same chain over fresh quotes, sorted by netUsd descending.
  * Deterministic: ties are broken by pair key.
  */
-export function findOpportunities(quotes: readonly VenueQuote[], cfg: ArbitrageConfig): Opportunity[] {
+export function findOpportunities(
+  quotes: readonly VenueQuote[],
+  cfg: ArbitrageConfig,
+): Opportunity[] {
   const registry = cfg.venues ?? VENUES;
   const fresh = quotes.filter((q) => isFreshQuote(q, cfg.now, cfg.maxQuoteAgeMs));
   const venueOf = new Map<VenueQuote, Venue>();
@@ -140,5 +148,7 @@ export function findOpportunities(quotes: readonly VenueQuote[], cfg: ArbitrageC
 
 /** Rebalance cost (bps) implied by an opportunity's fee lines; 0 for atomic executions. */
 export function impliedRebalanceCostBps(opp: Opportunity): number {
-  return opp.executionClass === 'inventory' ? (opp.fees.rebalanceUsd / opp.notionalUsd) * 10_000 : 0;
+  return opp.executionClass === 'inventory'
+    ? (opp.fees.rebalanceUsd / opp.notionalUsd) * 10_000
+    : 0;
 }

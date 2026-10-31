@@ -22,7 +22,16 @@ describe('evaluateExpr', () => {
     expect(evaluateExpr({ any: [gt('spread_bps', 50), gt('vol_20', 1)] }, f)).toBe(true);
     expect(evaluateExpr({ any: [gt('spread_bps', 50), gt('vol_20', 3)] }, f)).toBe(false);
     expect(evaluateExpr({ not: gt('spread_bps', 50) }, f)).toBe(true);
-    expect(evaluateExpr({ not: { all: [gt('spread_bps', 5), { any: [gt('vol_20', 3), { not: gt('net_bps', 100) }] }] } }, f)).toBe(false);
+    expect(
+      evaluateExpr(
+        {
+          not: {
+            all: [gt('spread_bps', 5), { any: [gt('vol_20', 3), { not: gt('net_bps', 100) }] }],
+          },
+        },
+        f,
+      ),
+    ).toBe(false);
   });
 
   it('treats a non-finite feature as a failed condition', () => {
@@ -44,7 +53,13 @@ describe('evaluateRule', () => {
     expectedEdgeBps: 1,
     confidence: 0.5,
   };
-  const ctx: RuleContext = { chain: 'solana', buyVenue: 'binance', sellVenue: 'orca', netBps: 6, notionalUsd: 1_000 };
+  const ctx: RuleContext = {
+    chain: 'solana',
+    buyVenue: 'binance',
+    sellVenue: 'orca',
+    netBps: 6,
+    notionalUsd: 1_000,
+  };
 
   it('applies chain, venue, minNetBps and maxNotionalUsd scope before the expression', () => {
     expect(evaluateRule(rule, f, ctx)).toBe(true);

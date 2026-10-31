@@ -21,6 +21,10 @@ import {
   PaperSettingsPatchWireSchema,
   PaperStateWireSchema,
   PaperTradeWireSchema,
+  PaperTradesWireSchema,
+  PricesWireSchema,
+  TradesQueryWireSchema,
+  ChainQueryWireSchema,
   PatternUpdateWireSchema,
   PatternWireSchema,
   PublicConfigWireSchema,
@@ -46,15 +50,29 @@ const T0 = 1_700_000_000_000;
 
 /** Runs one filled, one reverted and one inventory trade through a real engine so samples are genuine. */
 function liveState(): { state: PaperState; trades: PaperTrade[]; decision: GateDecision } {
-  const config = parsePaperConfig({ chains: { solana: { latencyMs: 1_000, fillFailureProb: 0 }, ethereum: { latencyMs: 1, fillFailureProb: 0 } } });
+  const config = parsePaperConfig({
+    chains: {
+      solana: { latencyMs: 1_000, fillFailureProb: 0 },
+      ethereum: { latencyMs: 1, fillFailureProb: 0 },
+    },
+  });
   const e = new PaperEngine(config, createRng(1), 'solana');
   const h = new History('solana', 50);
-  const mk = (sell: number, ts: number) => [quote('raydium', 100, { feeBps: 0, networkFeeUsd: 0.01, ts }), quote('orca', sell, { feeBps: 0, networkFeeUsd: 0.01, ts }), quote('binance', sell, { feeBps: 0, ts })];
+  const mk = (sell: number, ts: number) => [
+    quote('raydium', 100, { feeBps: 0, networkFeeUsd: 0.01, ts }),
+    quote('orca', sell, { feeBps: 0, networkFeeUsd: 0.01, ts }),
+    quote('binance', sell, { feeBps: 0, ts }),
+  ];
   h.push(snapshot(T0, mk(101, T0)));
   e.observeMid(100, T0);
   const q = h.quotesAt(T0)!;
   const features = { ...emptyFeatureVector(), spread_bps: 100 };
-  const decision = gate(opportunity(q[0]!, q[1]!), features, { mode: 'lr', lrPredBps: 3, lrThresholdBps: 2, activeRules: [] });
+  const decision = gate(opportunity(q[0]!, q[1]!), features, {
+    mode: 'lr',
+    lrPredBps: 3,
+    lrThresholdBps: 2,
+    activeRules: [],
+  });
   e.consider(opportunity(q[0]!, q[1]!), decision, T0);
   e.consider(opportunity(q[0]!, q[2]!), decision, T0);
   h.push(snapshot(T0 + 1_000, mk(99.8, T0 + 1_000)));
@@ -64,7 +82,10 @@ function liveState(): { state: PaperState; trades: PaperTrade[]; decision: GateD
 
 describe('bigint-bearing converters round-trip', () => {
   it('Opportunity', () => {
-    const opp = opportunity(quote('binance', 100, { ts: T0 }), quote('orca', 100.3, { ts: T0, networkFeeUsd: 0.02 }));
+    const opp = opportunity(
+      quote('binance', 100, { ts: T0 }),
+      quote('orca', 100.3, { ts: T0, networkFeeUsd: 0.02 }),
+    );
     const wire = opportunityToWire(opp);
     expect(wire.baseAmount).toBe(opp.baseAmount.toString());
     expect(() => JSON.stringify(wire)).not.toThrow();
@@ -88,7 +109,10 @@ describe('bigint-bearing converters round-trip', () => {
       expect(fromWire(toWire(t))).toEqual(t);
     }
     const w = paperStateToWire(state);
-    expect(w.balances.raydium).toEqual({ base: state.balances.raydium!.base.toString(), quote: state.balances.raydium!.quote.toString() });
+    expect(w.balances.raydium).toEqual({
+      base: state.balances.raydium!.base.toString(),
+      quote: state.balances.raydium!.quote.toString(),
+    });
     expect(Object.keys(w.metrics.byPair)).toEqual(['raydium->orca', 'raydium->binance']);
     const parsed = PaperStateWireSchema.parse(JSON.parse(JSON.stringify(w)));
     expect(parsed).toEqual(w);
@@ -111,9 +135,17 @@ describe('§6 payload schemas parse genuine samples', () => {
   const { state, trades, decision } = liveState();
   const quotes = [quote('raydium', 100, { ts: T0 }), quote('binance', 100.1, { ts: T0 })];
   const opp = opportunity(quotes[0]!, quotes[1]!);
-  const feed: FeedStatus = { id: 'sim', chain: 'solana', kind: 'sim', health: 'live', source: 'simulated', lastTs: T0 };
+  const feed: FeedStatus = {
+    id: 'sim',
+    chain: 'solana',
+    kind: 'sim',
+    health: 'live',
+    source: 'simulated',
+    lastTs: T0,
+  };
   const signal = new RidgeSignal({ minSamples: 3, lambda: 1 });
-  for (let i = 0; i < 5; i += 1) signal.addSample({ ...emptyFeatureVector(), spread_bps: i, vol_20: i * i }, i);
+  for (let i = 0; i < 5; i += 1)
+    signal.addSample({ ...emptyFeatureVector(), spread_bps: i, vol_20: i * i }, i);
   const signals = {
     chain: 'solana',
     coefficients: signal.coefficients(),
@@ -126,38 +158,121 @@ describe('§6 payload schemas parse genuine samples', () => {
     window: 500,
   };
   const pattern = {
-    rule: { id: 'rule_1', name: 'n', hypothesis: 'h', chain: 'any', when: { feature: 'spread_bps', op: '>', value: 1 }, minNetBps: 1, maxNotionalUsd: 100, expectedEdgeBps: 1, confidence: 0.5 },
-    score: { n: 3, hitRate: 0.5, totalNetUsd: 1, avgNetBps: 2, maxDrawdownUsd: 0, sharpeLike: 0.1, byPair: { 'a->b': { n: 3, hitRate: 0.5, totalNetUsd: 1, avgNetBps: 2 } } },
+    rule: {
+      id: 'rule_1',
+      name: 'n',
+      hypothesis: 'h',
+      chain: 'any',
+      when: { feature: 'spread_bps', op: '>', value: 1 },
+      minNetBps: 1,
+      maxNotionalUsd: 100,
+      expectedEdgeBps: 1,
+      confidence: 0.5,
+    },
+    score: {
+      n: 3,
+      hitRate: 0.5,
+      totalNetUsd: 1,
+      avgNetBps: 2,
+      maxDrawdownUsd: 0,
+      sharpeLike: 0.1,
+      byPair: { 'a->b': { n: 3, hitRate: 0.5, totalNetUsd: 1, avgNetBps: 2 } },
+    },
     status: 'candidate',
     source: { provider: 'mock', model: 'mock-1', minedAt: T0 },
   };
-  const llm = { enabled: true, provider: 'mock', selectedModel: 'mock-1', allowedModels: ['mock-1'] };
+  const llm = {
+    enabled: true,
+    provider: 'mock',
+    selectedModel: 'mock-1',
+    allowedModels: ['mock-1'],
+  };
 
   it('REST bodies and responses', () => {
     expect(VenueQuoteWireSchema.parse(quotes[0])).toEqual(quotes[0]);
-    expect(OpportunityViewWireSchema.parse({ ...opportunityToWire(opp), gate: decision })).toMatchObject({ gate: { pass: true } });
-    expect(OpportunityViewWireSchema.parse({ ...opportunityToWire(opp), gate: null }).gate).toBeNull();
+    expect(
+      OpportunityViewWireSchema.parse({ ...opportunityToWire(opp), gate: decision }),
+    ).toMatchObject({ gate: { pass: true } });
+    expect(
+      OpportunityViewWireSchema.parse({ ...opportunityToWire(opp), gate: null }).gate,
+    ).toBeNull();
     expect(PaperStateWireSchema.parse(paperStateToWire(state)).metrics.trades).toBe(2);
     expect(PaperTradeWireSchema.safeParse(paperTradeToWire(trades[0]!)).success).toBe(true);
     expect(PaperSettingsPatchWireSchema.parse({ notionalUsd: 500 })).toEqual({ notionalUsd: 500 });
     expect(PaperSettingsPatchWireSchema.parse({})).toEqual({});
     expect(PaperSettingsPatchWireSchema.safeParse({ notionalUsd: 0 }).success).toBe(false);
     expect(SignalsWireSchema.parse(signals)).toEqual(signals); // exhaustive record: every feature name present
-    expect(SignalsWireSchema.safeParse({ ...signals, coefficients: { spread_bps: 1 } }).success).toBe(false);
-    expect(SignalsWireSchema.parse({ ...signals, coefficients: null, intercept: null, lastPredBps: null }).coefficients).toBeNull();
+    expect(
+      SignalsWireSchema.safeParse({ ...signals, coefficients: { spread_bps: 1 } }).success,
+    ).toBe(false);
+    expect(
+      SignalsWireSchema.parse({
+        ...signals,
+        coefficients: null,
+        intercept: null,
+        lastPredBps: null,
+      }).coefficients,
+    ).toBeNull();
     expect(PatternWireSchema.parse(pattern)).toEqual(pattern);
     expect(PatternWireSchema.safeParse({ ...pattern, status: 'live' }).success).toBe(false);
     expect(BacktestResultWireSchema.parse(pattern.score)).toEqual(pattern.score);
     expect(FeedStatusWireSchema.parse(feed)).toEqual(feed);
-    expect(HealthWireSchema.parse({ ok: true, env: 'dev', ts: T0, uptimeSec: 1, version: '0.1.0', chains: { solana: { source: 'simulated', feeds: [feed] }, ethereum: { source: 'down', feeds: [] } }, llm }).ok).toBe(true);
-    expect(PublicConfigWireSchema.parse({ env: 'prod', chains: ['solana', 'ethereum'], activeChain: 'solana', notionalUsd: 1_000, minNetBps: 5, lrThresholdBps: 2, gateMode: 'lr', llm }).env).toBe('prod');
+    expect(
+      HealthWireSchema.parse({
+        ok: true,
+        env: 'dev',
+        ts: T0,
+        uptimeSec: 1,
+        version: '0.1.0',
+        chains: {
+          solana: { source: 'simulated', feeds: [feed] },
+          ethereum: { source: 'down', feeds: [] },
+        },
+        llm,
+      }).ok,
+    ).toBe(true);
+    expect(
+      PublicConfigWireSchema.parse({
+        env: 'prod',
+        chains: ['solana', 'ethereum'],
+        activeChain: 'solana',
+        notionalUsd: 1_000,
+        minNetBps: 5,
+        lrThresholdBps: 2,
+        gateMode: 'lr',
+        llm,
+      }).env,
+    ).toBe('prod');
     expect(ChainWireSchema.parse({ chain: 'ethereum' })).toEqual({ chain: 'ethereum' });
     expect(ChainWireSchema.safeParse({ chain: 'bitcoin' }).success).toBe(false);
     expect(MineRequestWireSchema.parse({})).toEqual({});
-    expect(MineRequestWireSchema.parse({ model: 'claude-haiku-5-5' })).toEqual({ model: 'claude-haiku-5-5' });
+    expect(MineRequestWireSchema.parse({ model: 'claude-haiku-5-5' })).toEqual({
+      model: 'claude-haiku-5-5',
+    });
     expect(PatternUpdateWireSchema.parse({ active: true })).toEqual({ active: true });
     expect(SelectModelWireSchema.safeParse({ model: '' }).success).toBe(false);
-    expect(ModelsWireSchema.parse({ selected: null, allowed: [{ id: 'm', label: 'M', default: true }] }).allowed).toHaveLength(1);
+    expect(
+      ModelsWireSchema.parse({ selected: null, allowed: [{ id: 'm', label: 'M', default: true }] })
+        .allowed,
+    ).toHaveLength(1);
+  });
+
+  it('query parameters and list responses', () => {
+    expect(ChainQueryWireSchema.parse({})).toEqual({});
+    expect(ChainQueryWireSchema.parse({ chain: 'ethereum' })).toEqual({ chain: 'ethereum' });
+    expect(ChainQueryWireSchema.safeParse({ chain: 'btc' }).success).toBe(false);
+    expect(TradesQueryWireSchema.parse({ limit: '50', chain: 'solana' })).toEqual({
+      limit: 50,
+      chain: 'solana',
+    });
+    expect(TradesQueryWireSchema.parse({})).toEqual({});
+    for (const limit of ['abc', '-1', '0', '1.5', '10001']) {
+      expect(TradesQueryWireSchema.safeParse({ limit }).success, limit).toBe(false);
+    }
+    expect(PricesWireSchema.parse(quotes)).toEqual(quotes);
+    expect(PricesWireSchema.safeParse([{ venue: 'x' }]).success).toBe(false);
+    expect(PaperTradesWireSchema.parse(trades.map(paperTradeToWire))).toHaveLength(2);
+    expect(PaperTradesWireSchema.safeParse(trades).success).toBe(false); // bigint baseAmount must be a string
   });
 
   it('WebSocket envelopes form a discriminated union on type', () => {
@@ -165,7 +280,14 @@ describe('§6 payload schemas parse genuine samples', () => {
     const stateWire = paperStateToWire(state);
     const oppView = { ...opportunityToWire(opp), gate: decision };
     const ok = [
-      env('snapshot', { quotes, opportunities: [oppView], paperState: stateWire, feeds: [feed], patterns: [pattern], signals }),
+      env('snapshot', {
+        quotes,
+        opportunities: [oppView],
+        paperState: stateWire,
+        feeds: [feed],
+        patterns: [pattern],
+        signals,
+      }),
       env('quotes', quotes),
       env('opportunities', [oppView]),
       env('trade', paperTradeToWire(trades[0]!)),
@@ -183,10 +305,17 @@ describe('§6 payload schemas parse genuine samples', () => {
     expect(WsEnvelopeSchema.options).toHaveLength(9);
     expect(WsEnvelopeSchema.safeParse(env('nope', {})).success).toBe(false);
     expect(WsEnvelopeSchema.safeParse(env('quotes', stateWire)).success).toBe(false);
-    expect(WsEnvelopeSchema.safeParse(env('trade', [paperTradeToWire(trades[0]!)])).success).toBe(false);
-    expect(WsEnvelopeSchema.safeParse({ ...env('quotes', quotes), chain: 'btc' }).success).toBe(false);
+    expect(WsEnvelopeSchema.safeParse(env('trade', [paperTradeToWire(trades[0]!)])).success).toBe(
+      false,
+    );
+    expect(WsEnvelopeSchema.safeParse({ ...env('quotes', quotes), chain: 'btc' }).success).toBe(
+      false,
+    );
     expect(parseClientMessage({ type: 'hello' })).toEqual({ type: 'hello' });
-    expect(parseClientMessage({ type: 'hello', chain: 'ethereum' })).toEqual({ type: 'hello', chain: 'ethereum' });
+    expect(parseClientMessage({ type: 'hello', chain: 'ethereum' })).toEqual({
+      type: 'hello',
+      chain: 'ethereum',
+    });
     expect(ClientMessageSchema.safeParse({ type: 'bye' }).success).toBe(false);
   });
 });
@@ -195,7 +324,13 @@ describe('module hygiene', () => {
   it('wire.ts imports only zod, schemas and types: never the simulator or the paper engine', () => {
     const src = readFileSync(new URL('./wire.ts', import.meta.url), 'utf8');
     const imports = [...src.matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]!);
-    expect(imports).toEqual(['zod', './features/names.js', './rules/schema.js', './types.js']);
+    expect(imports).toEqual([
+      'zod',
+      './features/names.js',
+      './rules/schema.js',
+      './types.js',
+      './venues.js',
+    ]);
     expect(src).not.toMatch(/from '\.\/(sim|paper|history|arbitrage)/);
   });
 });

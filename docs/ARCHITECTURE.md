@@ -147,8 +147,12 @@ UI can show the full breakdown. DEX→DEX on one chain is *atomic* (one transact
 * Records `PaperTrade { id, chain, buyVenue, sellVenue, notionalUsd, expectedNetUsd, realizedNetUsd,
   status: 'filled' | 'reverted' | 'failed', latencyMs, gate: { lrPredBps, patternIds } }`.
 * Metrics: trades, win rate, realised PnL, average net bps, max drawdown, equity curve, per-pair stats.
-* Default parameters are tuned (see `docs/VALIDATION.md`) so the simulated win rate lands in the 50–65 % band:
-  realistic, not a toy that always wins.
+* Defaults are tuned so the Solana paper win rate lands in the 50–65 % band across seeds (measured 0.51–0.57; see
+  `docs/VALIDATION.md`). Because re-priced Solana dislocations still pay most of the time, that band is mostly a
+  statement about the fill-failure parameter (base 0.25, +0.01 per bps of net spread, cap 0.55), which is anchored
+  to the measured ~58 % failure rate of bot transactions. Ethereum is deliberately worse: with 12 s latency, gas
+  and integrated-searcher competition most gated opportunities lose, which matches the published evidence and is
+  shown rather than hidden.
 
 ### 3.6 Features (shared by regression and rules)
 `FeatureVector` is computed per venue pair from the rolling history:
@@ -169,9 +173,13 @@ interface PatternRule {
 Rules are evaluated by `evaluateRule(rule, features)` with no `eval`, no code generation. Depth and size are capped.
 
 ### 3.8 Backtest
-`backtest(history, rule | regression)` replays recorded `OpportunitySnapshot`s (features + realised net after
-latency) and returns `{ n, hitRate, totalNetUsd, avgNetBps, maxDrawdownUsd, sharpeLike }`. The same routine
-scores LLM rules and the regression model, so numbers are comparable.
+`backtest(snapshots, gate, { execution })` replays recorded `OpportunitySnapshot`s (features + realised net after
+latency) and returns `{ n, hitRate, totalNetUsd, avgNetBps, maxDrawdownUsd, sharpeLike, byPair }`. With `execution`
+set (the default for activation decisions) each snapshot is scored **execution-aware**:
+`(1 − p_fail) · filledNet + p_fail · (−networkFees)`, with atomic legs whose re-priced net is ≤ 0 clamped to
+`−networkFees` (a revert). The raw re-priced score is available for diagnostics only. The same routine scores LLM
+rules and the regression model, so numbers are comparable, and a rule cannot be activated on a score that ignores
+reverts and failed fills.
 
 ## 4. Feeds (packages/feeds)
 

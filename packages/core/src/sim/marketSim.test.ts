@@ -66,7 +66,8 @@ describe('MarketSimulator', () => {
       const fairs = ticks.map((t) => t.fairPriceUsd);
       expect(Math.max(...fairs)).toBeGreaterThan(Math.min(...fairs));
       const last = ticks[899]!;
-      for (const q of last.quotes) expect(Math.abs(q.mid / last.fairPriceUsd - 1)).toBeLessThan(0.05);
+      for (const q of last.quotes)
+        expect(Math.abs(q.mid / last.fairPriceUsd - 1)).toBeLessThan(0.05);
     }
   });
 
@@ -77,7 +78,12 @@ describe('MarketSimulator', () => {
       let dislocated = 0;
       for (const t of ticks) {
         if (t.dislocations.length > 0) dislocated += 1;
-        const opps = findOpportunities(t.quotes, { notionalUsd: 1_000, rebalanceCostBps: 2, maxQuoteAgeMs: DEFAULT_MAX_QUOTE_AGE_MS[chain], now: t.ts });
+        const opps = findOpportunities(t.quotes, {
+          notionalUsd: 1_000,
+          rebalanceCostBps: 2,
+          maxQuoteAgeMs: DEFAULT_MAX_QUOTE_AGE_MS[chain],
+          now: t.ts,
+        });
         expect(opps.length).toBeGreaterThan(0);
         if (opps.some((o) => o.netUsd > 0)) positive += 1;
       }
@@ -97,12 +103,17 @@ describe('MarketSimulator', () => {
         }
       }
     }
-    const fresh = ticks.filter((t) => t.quotes.find((q) => q.venue === 'uniswap-v3-500')!.ts === t.ts);
+    const fresh = ticks.filter(
+      (t) => t.quotes.find((q) => q.venue === 'uniswap-v3-500')!.ts === t.ts,
+    );
     expect(fresh).toHaveLength(5); // 0, 12, 24, 36, 48 s
     const sol = run('solana', 3, 20, 100);
-    for (const t of sol) for (const q of t.quotes) if (q.venue === 'orca') expect((q.ts - START) % 400).toBe(0);
+    for (const t of sol)
+      for (const q of t.quotes) if (q.venue === 'orca') expect((q.ts - START) % 400).toBe(0);
     // CEX quotes refresh every tick unless the venue is briefly stale
-    const cexFresh = ticks.filter((t) => t.quotes.find((q) => q.venue === 'binance')!.ts === t.ts).length;
+    const cexFresh = ticks.filter(
+      (t) => t.quotes.find((q) => q.venue === 'binance')!.ts === t.ts,
+    ).length;
     expect(cexFresh).toBeGreaterThan(50);
   });
 
@@ -157,7 +168,9 @@ describe('venue profiles', () => {
     });
     expect(merged.initialPriceUsd).toBe(99);
     expect(merged.regime.calmVolBpsPerSqrtSec).toBe(1);
-    expect(merged.regime.volatileVolBpsPerSqrtSec).toBe(SOLANA_PROFILE.regime.volatileVolBpsPerSqrtSec);
+    expect(merged.regime.volatileVolBpsPerSqrtSec).toBe(
+      SOLANA_PROFILE.regime.volatileVolBpsPerSqrtSec,
+    );
     expect(merged.dislocation.ratePerSec).toBe(0);
     expect(merged.dexUpdateIntervalMs).toBe(800);
     expect(merged.fee.spikeMultiplier).toBe(2);
@@ -169,5 +182,37 @@ describe('venue profiles', () => {
     expect(mergeProfile(ETHEREUM_PROFILE)).toEqual(ETHEREUM_PROFILE);
     const quiet = new MarketSimulator('solana', 5, { dislocation: { ratePerSec: 0 } });
     for (let i = 0; i < 100; i += 1) expect(quiet.tick(START + i * 1_000).dislocations).toEqual([]);
+  });
+
+  it('staleTicksMax: 0 means single stale ticks instead of an empty rng range', () => {
+    const always = new MarketSimulator('solana', 3, {
+      venues: { binance: { staleTicksMax: 0, staleProbPerTick: 1 } },
+    });
+    expect(always.tick(START).quotes.find((q) => q.venue === 'binance')!.ts).toBe(START);
+    for (let i = 1; i <= 50; i += 1) {
+      const t = always.tick(START + i * 1_000); // used to throw 'rng.int: empty range' on the second tick
+      expect(t.quotes.find((q) => q.venue === 'binance')!.ts).toBe(START); // stale every tick, as configured
+    }
+    const sometimes = new MarketSimulator('solana', 3, {
+      venues: { binance: { staleTicksMax: 0, staleProbPerTick: 0.5 } },
+    });
+    sometimes.tick(START);
+    let staleTicks = 0;
+    let runLength = 0;
+    let maxRun = 0;
+    for (let i = 1; i <= 400; i += 1) {
+      const t = sometimes.tick(START + i * 1_000);
+      const stale = t.quotes.find((q) => q.venue === 'binance')!.ts < t.ts;
+      if (stale) {
+        staleTicks += 1;
+        runLength += 1;
+        maxRun = Math.max(maxRun, runLength);
+      } else {
+        runLength = 0;
+      }
+    }
+    expect(staleTicks).toBeGreaterThan(100);
+    expect(staleTicks).toBeLessThan(400);
+    expect(maxRun).toBeGreaterThanOrEqual(1); // runs chain only through fresh 50 % draws
   });
 });

@@ -35,7 +35,11 @@ export function evaluateExpr(expr: Expr, features: FeatureVector): boolean {
 }
 
 /** Rule scope (chain, venues, minNetBps, maxNotionalUsd) and its `when` expression. */
-export function evaluateRule(rule: PatternRule, features: FeatureVector, ctx: RuleContext): boolean {
+export function evaluateRule(
+  rule: PatternRule,
+  features: FeatureVector,
+  ctx: RuleContext,
+): boolean {
   if (rule.chain !== 'any' && rule.chain !== ctx.chain) return false;
   if (rule.buyVenue !== undefined && rule.buyVenue !== ctx.buyVenue) return false;
   if (rule.sellVenue !== undefined && rule.sellVenue !== ctx.sellVenue) return false;

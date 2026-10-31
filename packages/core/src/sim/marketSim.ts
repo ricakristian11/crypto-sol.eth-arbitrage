@@ -4,7 +4,13 @@ import { createRng, type Rng } from '../rng.js';
 import { TOKENS, pairForChain } from '../tokens.js';
 import type { Chain, NetworkFeeState, VenueQuote } from '../types.js';
 import { venuesForChain, type Venue } from '../venues.js';
-import { mergeProfile, profileFor, type ChainProfile, type ProfileOverrides, type VenueProfile } from './venueProfiles.js';
+import {
+  mergeProfile,
+  profileFor,
+  type ChainProfile,
+  type ProfileOverrides,
+  type VenueProfile,
+} from './venueProfiles.js';
 
 export const REGIMES = ['calm', 'volatile'] as const;
 export type Regime = (typeof REGIMES)[number];
@@ -89,7 +95,8 @@ export class MarketSimulator {
   }
 
   tick(now: number): SimTick {
-    if (this.lastTs !== null && now < this.lastTs) throw new RangeError('simulator time must not go backwards');
+    if (this.lastTs !== null && now < this.lastTs)
+      throw new RangeError('simulator time must not go backwards');
     const dt = this.lastTs === null ? 0 : (now - this.lastTs) / 1000;
     this.lastTs = now;
     this.stepRegime(dt);
@@ -114,7 +121,10 @@ export class MarketSimulator {
       quotes,
       networkFee,
       networkFeeUsd,
-      dislocations: this.dislocations.map((d) => ({ ...d, bps: this.currentDislocationBps(d, now) })),
+      dislocations: this.dislocations.map((d) => ({
+        ...d,
+        bps: this.currentDislocationBps(d, now),
+      })),
     };
   }
 
@@ -129,7 +139,8 @@ export class MarketSimulator {
 
   private stepFair(dt: number): void {
     const r = this.profile.regime;
-    const sigma = (this.regime === 'calm' ? r.calmVolBpsPerSqrtSec : r.volatileVolBpsPerSqrtSec) / 10_000;
+    const sigma =
+      (this.regime === 'calm' ? r.calmVolBpsPerSqrtSec : r.volatileVolBpsPerSqrtSec) / 10_000;
     const z = this.rng.normal();
     this.fair *= Math.exp(sigma * Math.sqrt(dt) * z - 0.5 * sigma * sigma * dt);
   }
@@ -137,7 +148,8 @@ export class MarketSimulator {
   private stepBasis(v: VenueState, dt: number): void {
     const p = v.profile;
     const z = this.rng.normal();
-    v.basisBps += p.basisThetaPerSec * (p.basisMeanBps - v.basisBps) * dt + p.basisVolBps * Math.sqrt(dt) * z;
+    v.basisBps +=
+      p.basisThetaPerSec * (p.basisMeanBps - v.basisBps) * dt + p.basisVolBps * Math.sqrt(dt) * z;
   }
 
   private currentDislocationBps(d: Dislocation, now: number): number {
@@ -146,7 +158,9 @@ export class MarketSimulator {
 
   private stepDislocations(now: number, dt: number): void {
     const p = this.profile.dislocation;
-    this.dislocations = this.dislocations.filter((d) => Math.abs(this.currentDislocationBps(d, now)) >= p.floorBps);
+    this.dislocations = this.dislocations.filter(
+      (d) => Math.abs(this.currentDislocationBps(d, now)) >= p.floorBps,
+    );
     if (dt <= 0 || !this.rng.chance(p.ratePerSec * dt)) return;
     const weights = this.venues.map((v) => v.profile.dislocationWeight);
     const total = weights.reduce((a, b) => a + b, 0);
@@ -161,7 +175,9 @@ export class MarketSimulator {
     }
     if (target === undefined) return;
     const tail = this.rng.chance(p.tailProb);
-    const magnitude = tail ? this.rng.uniform(p.maxBps, p.tailMaxBps) : this.rng.uniform(p.minBps, p.maxBps);
+    const magnitude = tail
+      ? this.rng.uniform(p.maxBps, p.tailMaxBps)
+      : this.rng.uniform(p.minBps, p.maxBps);
     const sign = this.rng.chance(0.5) ? 1 : -1;
     this.dislocations.push({
       venue: target.venue.id,
@@ -177,8 +193,10 @@ export class MarketSimulator {
     const lo = Math.log(f.kind === 'solana' ? f.cuPriceMinMicroLamports : f.baseFeeMinGwei);
     const hi = Math.log(f.kind === 'solana' ? f.cuPriceMaxMicroLamports : f.baseFeeMaxGwei);
     const z = this.rng.normal();
-    this.logFee += f.thetaPerSec * (mean - this.logFee) * dt + f.logVolPerSqrtSec * Math.sqrt(dt) * z;
-    if (dt > 0 && this.rng.chance(f.spikeProbPerSec * dt)) this.logFee += Math.log(f.spikeMultiplier);
+    this.logFee +=
+      f.thetaPerSec * (mean - this.logFee) * dt + f.logVolPerSqrtSec * Math.sqrt(dt) * z;
+    if (dt > 0 && this.rng.chance(f.spikeProbPerSec * dt))
+      this.logFee += Math.log(f.spikeMultiplier);
     this.logFee = Math.min(hi, Math.max(lo, this.logFee));
   }
 
@@ -215,11 +233,17 @@ export class MarketSimulator {
 
   private venueMid(v: VenueState, now: number): number {
     let bps = v.basisBps;
-    for (const d of this.dislocations) if (d.venue === v.venue.id) bps += this.currentDislocationBps(d, now);
+    for (const d of this.dislocations)
+      if (d.venue === v.venue.id) bps += this.currentDislocationBps(d, now);
     return this.fair * (1 + bps / 10_000);
   }
 
-  private quoteFor(v: VenueState, now: number, networkFeeUsd: number, dexUpdate: boolean): VenueQuote {
+  private quoteFor(
+    v: VenueState,
+    now: number,
+    networkFeeUsd: number,
+    dexUpdate: boolean,
+  ): VenueQuote {
     const stale = this.drawStale(v);
     if (v.previous !== null && (stale || (v.venue.kind === 'dex' && !dexUpdate))) return v.previous;
     const meta: QuoteMeta = {
@@ -263,7 +287,10 @@ export class MarketSimulator {
       return true;
     }
     if (v.previous !== null && this.rng.chance(v.profile.staleProbPerTick)) {
-      v.staleRemaining = this.rng.int(0, v.profile.staleTicksMax);
+      // A stale run lasts 1..staleTicksMax ticks (this one plus 0..staleTicksMax−1 more);
+      // staleTicksMax ≤ 0 means a single stale tick (rng.int needs a non-empty range).
+      const max = Math.floor(v.profile.staleTicksMax);
+      v.staleRemaining = max >= 1 ? this.rng.int(0, max) : 0;
       return true;
     }
     return false;

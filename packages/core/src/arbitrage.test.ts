@@ -11,20 +11,34 @@ import {
 import { MoneyError, UnknownVenueError } from './errors.js';
 import { createRng } from './rng.js';
 import type { Opportunity, VenueQuote } from './types.js';
-import { SOLANA_VENUE_IDS, ETHEREUM_VENUE_IDS, venuesForChain, withFeeOverrides } from './venues.js';
+import {
+  SOLANA_VENUE_IDS,
+  ETHEREUM_VENUE_IDS,
+  venuesForChain,
+  withFeeOverrides,
+} from './venues.js';
 
 const CFG = { notionalUsd: 1_000, rebalanceCostBps: 2, maxQuoteAgeMs: 5_000, now: 10_000 };
 
 /** The fee lines of an opportunity sum to totalUsd and reconcile with netUsd and breakevenBps. */
 function expectConsistent(opp: Opportunity, buy: VenueQuote, sell: VenueQuote): void {
   const f = opp.fees;
-  const sum = f.buyLpOrTakerUsd + f.sellLpOrTakerUsd + f.buyNetworkFeeUsd + f.sellNetworkFeeUsd + f.impactUsd + f.rebalanceUsd;
+  const sum =
+    f.buyLpOrTakerUsd +
+    f.sellLpOrTakerUsd +
+    f.buyNetworkFeeUsd +
+    f.sellNetworkFeeUsd +
+    f.impactUsd +
+    f.rebalanceUsd;
   expect(sum).toBeCloseTo(f.totalUsd, 9);
   const baseBought = opp.notionalUsd / buy.buyPrice;
   // netUsd = baseBought × (sell.mid − buy.mid) − totalFees
   expect(baseBought * (sell.mid - buy.mid) - f.totalUsd).toBeCloseTo(opp.netUsd, 9);
   // netUsd == 0 exactly when the mid spread equals the breakeven spread
-  expect((baseBought * buy.mid * (opp.midSpreadBps - opp.breakevenBps)) / 10_000).toBeCloseTo(opp.netUsd, 9);
+  expect((baseBought * buy.mid * (opp.midSpreadBps - opp.breakevenBps)) / 10_000).toBeCloseTo(
+    opp.netUsd,
+    9,
+  );
   expect(opp.netBps).toBeCloseTo((opp.netUsd / opp.notionalUsd) * 10_000, 9);
 }
 
@@ -32,7 +46,12 @@ describe('evaluatePair', () => {
   it('matches the ARCHITECTURE §3.4 formulas on hand-computed numbers', () => {
     const buy = quote('raydium', 100, { feeBps: 25, networkFeeUsd: 0.01, ts: 9_000 });
     const sell = quote('orca', 101, { feeBps: 30, networkFeeUsd: 0.01, ts: 9_500 });
-    const opp = evaluatePair(buy, sell, { notionalUsd: 1_000, rebalanceCostBps: 2, executionClass: 'atomic', now: 10_000 });
+    const opp = evaluatePair(buy, sell, {
+      notionalUsd: 1_000,
+      rebalanceCostBps: 2,
+      executionClass: 'atomic',
+      now: 10_000,
+    });
     const baseBought = 1_000 / 100.25;
     const grossOut = baseBought * 100.697;
     expect(buy.buyPrice).toBeCloseTo(100.25, 9);
@@ -61,8 +80,18 @@ describe('evaluatePair', () => {
   it('charges the rebalance cost only for inventory executions', () => {
     const buy = quote('binance', 100, { feeBps: 10 });
     const sell = quote('orca', 100.5, { feeBps: 30, networkFeeUsd: 0.01 });
-    const inv = evaluatePair(buy, sell, { notionalUsd: 1_000, rebalanceCostBps: 2, executionClass: 'inventory', now: 0 });
-    const atomic = evaluatePair(buy, sell, { notionalUsd: 1_000, rebalanceCostBps: 2, executionClass: 'atomic', now: 0 });
+    const inv = evaluatePair(buy, sell, {
+      notionalUsd: 1_000,
+      rebalanceCostBps: 2,
+      executionClass: 'inventory',
+      now: 0,
+    });
+    const atomic = evaluatePair(buy, sell, {
+      notionalUsd: 1_000,
+      rebalanceCostBps: 2,
+      executionClass: 'atomic',
+      now: 0,
+    });
     expect(inv.fees.rebalanceUsd).toBeCloseTo(0.2, 12);
     expect(atomic.fees.rebalanceUsd).toBe(0);
     expect(atomic.netUsd - inv.netUsd).toBeCloseTo(0.2, 12);
@@ -78,9 +107,18 @@ describe('evaluatePair', () => {
     const cfg = { rebalanceCostBps: 2, executionClass: 'atomic' as const, now: 0 };
     expect(() => evaluatePair(buy, sell, { ...cfg, notionalUsd: 0 })).toThrow(MoneyError);
     expect(() => evaluatePair(buy, sell, { ...cfg, notionalUsd: Number.NaN })).toThrow(MoneyError);
-    expect(() => evaluatePair(buy, quote('uniswap-v3-500', 101, { chain: 'ethereum' }), { ...cfg, notionalUsd: 1 })).toThrow(MoneyError);
-    expect(() => evaluatePair({ ...buy, buyPrice: 0 }, sell, { ...cfg, notionalUsd: 1 })).toThrow(MoneyError);
-    expect(() => evaluatePair(buy, { ...sell, mid: -1 }, { ...cfg, notionalUsd: 1 })).toThrow(MoneyError);
+    expect(() =>
+      evaluatePair(buy, quote('uniswap-v3-500', 101, { chain: 'ethereum' }), {
+        ...cfg,
+        notionalUsd: 1,
+      }),
+    ).toThrow(MoneyError);
+    expect(() => evaluatePair({ ...buy, buyPrice: 0 }, sell, { ...cfg, notionalUsd: 1 })).toThrow(
+      MoneyError,
+    );
+    expect(() => evaluatePair(buy, { ...sell, mid: -1 }, { ...cfg, notionalUsd: 1 })).toThrow(
+      MoneyError,
+    );
   });
 });
 
@@ -96,7 +134,10 @@ describe('findOpportunities', () => {
           chain,
           ts: CFG.now,
           impactBps: rng.uniform(0, 10),
-          networkFeeUsd: venue === 'binance' || venue === 'coinbase' || venue === 'kraken' ? 0 : rng.uniform(0, 2),
+          networkFeeUsd:
+            venue === 'binance' || venue === 'coinbase' || venue === 'kraken'
+              ? 0
+              : rng.uniform(0, 2),
         }),
       );
       const opps = findOpportunities(quotes, { ...CFG, notionalUsd: rng.uniform(100, 50_000) });
@@ -145,12 +186,22 @@ describe('findOpportunities', () => {
       const cur = opps[i]!;
       expect(prev.netUsd).toBeGreaterThanOrEqual(cur.netUsd);
       if (prev.netUsd === cur.netUsd) {
-        expect(`${prev.buyVenue}>${prev.sellVenue}`.localeCompare(`${cur.buyVenue}>${cur.sellVenue}`)).toBeLessThan(0);
+        expect(
+          `${prev.buyVenue}>${prev.sellVenue}`.localeCompare(`${cur.buyVenue}>${cur.sellVenue}`),
+        ).toBeLessThan(0);
       }
     }
     // Binance 10 bps taker + Meteora 20 bps LP + 2 bps rebalance beats Raydium 25 bps + Meteora 20 bps
-    expect(opps[0]).toMatchObject({ buyVenue: 'binance', sellVenue: 'meteora', executionClass: 'inventory' });
-    expect(opps[1]).toMatchObject({ buyVenue: 'raydium', sellVenue: 'meteora', executionClass: 'atomic' });
+    expect(opps[0]).toMatchObject({
+      buyVenue: 'binance',
+      sellVenue: 'meteora',
+      executionClass: 'inventory',
+    });
+    expect(opps[1]).toMatchObject({
+      buyVenue: 'raydium',
+      sellVenue: 'meteora',
+      executionClass: 'atomic',
+    });
     expect(opps[0]!.netUsd).toBeGreaterThan(0);
     // every venue pair appears exactly once in each direction, never with itself
     const keys = opps.map((o) => `${o.buyVenue}->${o.sellVenue}`);
@@ -171,7 +222,8 @@ describe('findOpportunities', () => {
     const opps = findOpportunities(quotes, CFG);
     expect(opps).toHaveLength(4);
     for (const o of opps) {
-      const hasCex = ['binance', 'kraken'].includes(o.buyVenue) || ['binance', 'kraken'].includes(o.sellVenue);
+      const hasCex =
+        ['binance', 'kraken'].includes(o.buyVenue) || ['binance', 'kraken'].includes(o.sellVenue);
       expect(o.executionClass).toBe(hasCex ? 'inventory' : 'atomic');
       const buy = quotes.find((q) => q.venue === o.buyVenue)!;
       const sell = quotes.find((q) => q.venue === o.sellVenue)!;
@@ -184,15 +236,21 @@ describe('findOpportunities', () => {
     const quotes = [quote('raydium', 100, { ts: CFG.now }), quote('orca', 101, { ts: CFG.now })];
     const custom = withFeeOverrides(venuesForChain('solana'), { raydium: 1 });
     expect(findOpportunities(quotes, { ...CFG, venues: custom })).toHaveLength(2);
-    expect(() => findOpportunities([...quotes, { ...quotes[0]!, venue: 'nope' }], CFG)).toThrow(UnknownVenueError);
-    expect(() => findOpportunities(quotes, { ...CFG, venues: venuesForChain('ethereum') })).toThrow(UnknownVenueError);
+    expect(() => findOpportunities([...quotes, { ...quotes[0]!, venue: 'nope' }], CFG)).toThrow(
+      UnknownVenueError,
+    );
+    expect(() => findOpportunities(quotes, { ...CFG, venues: venuesForChain('ethereum') })).toThrow(
+      UnknownVenueError,
+    );
   });
 
   it('the fixture opportunity helper agrees with findOpportunities', () => {
     const buy = quote('binance', 100, { ts: 5 });
     const sell = quote('orca', 101, { ts: 5 });
     const direct = opportunity(buy, sell, { now: 5 });
-    const found = findOpportunities([buy, sell], { ...CFG, now: 5 }).find((o) => o.buyVenue === 'binance')!;
+    const found = findOpportunities([buy, sell], { ...CFG, now: 5 }).find(
+      (o) => o.buyVenue === 'binance',
+    )!;
     expect(direct).toEqual(found);
   });
 });

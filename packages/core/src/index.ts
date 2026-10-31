@@ -20,6 +20,7 @@ export * from './rules/schema.js';
 export * from './rules/evaluate.js';
 export * from './rules/normalize.js';
 export * from './backtest.js';
+export * from './digest.js';
 export * from './strategy.js';
 export * from './paper/config.js';
 export * from './paper/engine.js';

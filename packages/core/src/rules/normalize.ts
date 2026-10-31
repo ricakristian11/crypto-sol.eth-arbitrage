@@ -1,5 +1,11 @@
 import { fnv1a32 } from '../rng.js';
-import { isCond, type Expr, type PatternRule, type PatternRuleProposal } from './schema.js';
+import {
+  isCond,
+  parsePatternRule,
+  type Expr,
+  type PatternRule,
+  type PatternRuleProposal,
+} from './schema.js';
 
 export { fnv1a32 };
 
@@ -28,7 +34,18 @@ function normalizeExpr(expr: Expr): Expr {
 
 /** Content hash of everything except `id`, as 8 hex chars (FNV-1a 32). */
 export function ruleContentHash(rule: PatternRuleProposal | PatternRule): string {
-  const { name, hypothesis, chain, buyVenue, sellVenue, when, minNetBps, maxNotionalUsd, expectedEdgeBps, confidence } = rule;
+  const {
+    name,
+    hypothesis,
+    chain,
+    buyVenue,
+    sellVenue,
+    when,
+    minNetBps,
+    maxNotionalUsd,
+    expectedEdgeBps,
+    confidence,
+  } = rule;
   const body = canonicalJson({
     name: collapse(name),
     hypothesis: collapse(hypothesis),
@@ -48,7 +65,11 @@ export function stableRuleId(rule: PatternRuleProposal | PatternRule): string {
   return `rule_${ruleContentHash(rule)}`;
 }
 
-/** Trims strings, normalises whitespace and assigns the content-derived id (any given id is replaced). */
+/**
+ * Trims strings, normalises whitespace and assigns the content-derived id (any given id is replaced).
+ * The result is re-validated with `PatternRuleSchema`, so a PatternRule cannot exist without passing
+ * the depth/size caps (throws ZodError otherwise).
+ */
 export function normalizeRule(rule: PatternRuleProposal | PatternRule): PatternRule {
   const out: PatternRule = {
     id: stableRuleId(rule),
@@ -65,5 +86,5 @@ export function normalizeRule(rule: PatternRuleProposal | PatternRule): PatternR
   const sell = rule.sellVenue?.trim();
   if (buy !== undefined && buy !== '') out.buyVenue = buy;
   if (sell !== undefined && sell !== '') out.sellVenue = sell;
-  return out;
+  return parsePatternRule(out);
 }
