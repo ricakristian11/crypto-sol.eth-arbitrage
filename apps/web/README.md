@@ -1,0 +1,37 @@
+# @arb/web
+
+React 19 + Vite 8 + Tailwind 4 dashboard for the paper-trading arbitrage platform (ARCHITECTURE §7). It imports
+`@arb/core/wire` at runtime (zod schemas, converters) and `@arb/core` for **types only**; it never loads the
+simulator, paper engine or `@arb/llm`.
+
+## Panels
+
+| Panel (test id)                 | Shows                                                                                                                                                                                                                                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Header                          | chain segmented control (`chain-switch-solana` / `chain-switch-ethereum`, `PUT /api/chain`), `env-badge`, `data-source-badge` (LIVE / SIMULATED / MIXED / DOWN from feed statuses), `ws-status`, `model-picker` (dev/beta only, `PUT /api/models/selected`)                                      |
+| Exchange area (`exchange-area`) | `venue-row-<venueId>`: buy, sell, LP/taker bps, network fee USD, impact bps, age, source chip, quote asset; `opportunity-card` ranked by net bps with gross, every fee line (`fee-*`), net USD/bps, `breakeven`, `execution-class`, `gate-decision` + reasons / LR prediction / matched patterns |
+| Price chart (`price-chart`)     | recharts line of mid per venue over the last 60 min (store ring buffer); legend buttons `price-legend-<venueId>` toggle series                                                                                                                                                                   |
+| Paper (`paper-panel`)           | stat tiles (`stat-equity`, `stat-pnl`, `stat-trades`, `stat-win-rate`, `stat-drawdown`), `paper-equity` curve (equity or realised PnL), `balances-table`, `trades-table` (`trade-row[data-status]`, `trade-status` chips), settings form + two-step reset (`reset-button` → `reset-confirm-yes`) |
+| Signals (`signals-panel`)       | OOS hit rate / MAE / R² / n tiles, last prediction, coefficient bar chart (`signals-coefficients`)                                                                                                                                                                                               |
+| Patterns (`patterns-panel`)     | dev/beta: `mine-button` + `mine-model`, `mine-run` (trials, tokens, cost), `refusal-banner`, `pattern-card[data-status]` with name, hypothesis, pretty-printed rule (`pattern-rule`), score, `pattern-activate` toggle; prod: `patterns-disabled` note                                           |
+
+`simulated-notice` appears at the top of the page when the data source is SIMULATED; `error-banner` lists API
+errors (dismissable). Dark mode follows `prefers-color-scheme`; all colours are CSS tokens in `src/styles.css`.
+
+## Data flow
+
+- `src/state/api.ts`: typed `fetch` helpers for every §6 endpoint; responses validated with the wire schemas;
+  failures come back as `ApiResult` errors and are shown in the UI, never thrown.
+- `src/state/socket.ts`: reconnecting WebSocket client (`{origin→ws}/ws`), sends `{ type: 'hello', chain }`,
+  validates every frame with `WsEnvelopeSchema`, full-jitter exponential backoff.
+- `src/state/store.ts`: `useSyncExternalStore` store keyed by chain (quotes, opportunities, paper state, trades,
+  patterns, signals, feeds, price history) plus config, health, models, connection and errors.
+- `src/state/actions.ts`: bootstrap (config → health → models → chain view), chain switch, settings, reset,
+  mine, activate. REST polling fills in every 5 s while the socket is not open; health is polled every 15 s.
+
+## Dev / prod
+
+- `pnpm --filter @arb/web dev` (port 5173) proxies `/api` and `/ws` to `127.0.0.1:${VITE_API_PORT:-8787}`.
+- `pnpm --filter @arb/web build` writes `dist/`, which the API serves in beta/prod (`@fastify/static`).
+- `pnpm --filter @arb/web test` runs vitest + jsdom + testing-library; fixtures in `src/__fixtures__/wire.ts` are
+  parsed through the wire schemas so they cannot drift from the contract. No test touches the network.

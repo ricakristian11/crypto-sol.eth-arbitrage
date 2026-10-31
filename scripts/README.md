@@ -8,7 +8,7 @@ Runs `runSimulatedSession` for every chain × seed, replays the regression gate 
 execution-aware and the raw `backtest()` scorer, and renders the validation report.
 
 ```bash
-pnpm backtest -- --write-docs                       # defaults: both chains, seeds 42,7,11,23,99, 120 min
+pnpm backtest -- --write-docs                       # defaults: both chains, seeds 42,7,123,2024,1,99, 120 min
 pnpm backtest -- --chain solana --seed 42 --minutes 120
 pnpm backtest -- --out /tmp/report.md --json /tmp/report.json --no-assert
 ```

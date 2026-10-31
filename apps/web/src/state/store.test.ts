@@ -1,0 +1,284 @@
+import { describe, expect, it } from 'vitest';
+import type { WsEnvelope } from '@arb/core/wire';
+import {
+  ETHEREUM_QUOTES,
+  FAILED_TRADE,
+  FEEDS,
+  LIVE_FEEDS,
+  OPPORTUNITY,
+  PAPER_STATE,
+  PATTERN,
+  REVERTED_TRADE,
+  SIGNALS,
+  SOLANA_QUOTES,
+  T0,
+  TRADE,
+  config,
+  health,
+  quote,
+} from '../__fixtures__/wire.js';
+import {
+  PRICE_HISTORY_MAX_ROWS,
+  PRICE_HISTORY_MINUTES,
+  TRADES_MAX,
+  applyEnvelope,
+  createStore,
+  dataSourceFor,
+  deriveDataSource,
+  emptyChainSlice,
+  initialState,
+  rankedOpportunities,
+  reduce,
+  sortedQuotes,
+} from './store.js';
+
+const env = <T extends WsEnvelope['type']>(
+  type: T,
+  payload: Extract<WsEnvelope, { type: T }>['payload'],
+  chain: 'solana' | 'ethereum' = 'solana',
+  ts = T0,
+): WsEnvelope => ({ type, chain, ts, payload }) as WsEnvelope;
+
+describe('applyEnvelope', () => {
+  it('fills every field from a snapshot', () => {
+    const slice = applyEnvelope(
+      emptyChainSlice(),
+      env('snapshot', {
+        quotes: SOLANA_QUOTES,
+        opportunities: [OPPORTUNITY],
+        paperState: PAPER_STATE,
+        feeds: FEEDS,
+        patterns: [PATTERN],
+        signals: SIGNALS,
+      }),
+    );
+    expect(Object.keys(slice.quotes).sort()).toEqual(['binance', 'orca', 'raydium']);
+    expect(slice.opportunities).toEqual([OPPORTUNITY]);
+    expect(slice.paperState).toBe(PAPER_STATE);
+    expect(slice.trades.map((t) => t.id)).toEqual([FAILED_TRADE.id, REVERTED_TRADE.id, TRADE.id]);
+    expect(slice.patterns).toEqual([PATTERN]);
+    expect(slice.signals).toBe(SIGNALS);
+    expect(slice.feeds).toEqual(FEEDS);
+    expect(slice.priceHistory).toEqual([
+      { ts: T0, mids: { raydium: 185.2, orca: 185.5, binance: 185.3 } },
+    ]);
+    expect(slice.lastTs).toBe(T0);
+  });
+
+  it('merges quotes by venue, keeping the newest, and appends price rows', () => {
+    let slice = applyEnvelope(emptyChainSlice(), env('quotes', SOLANA_QUOTES));
+    const older = quote('raydium', 100, { ts: T0 - 5000 });
+    const newer = quote('orca', 186, { ts: T0 + 1000 });
+    slice = applyEnvelope(slice, env('quotes', [older, newer], 'solana', T0 + 1000));
+    expect(slice.quotes.raydium?.mid).toBe(185.2);
+    expect(slice.quotes.orca?.mid).toBe(186);
+    expect(slice.priceHistory).toHaveLength(2);
+    expect(slice.priceHistory[1]).toEqual({ ts: T0 + 1000, mids: { raydium: 100, orca: 186 } });
+  });
+
+  it('merges a same-tick quotes envelope into the last price row and drops stale ticks', () => {
+    let slice = applyEnvelope(emptyChainSlice(), env('quotes', [quote('raydium', 1)]));
+    slice = applyEnvelope(slice, env('quotes', [quote('orca', 2)]));
+    expect(slice.priceHistory).toEqual([{ ts: T0, mids: { raydium: 1, orca: 2 } }]);
+    const before = slice.priceHistory;
+    slice = applyEnvelope(slice, env('quotes', [quote('orca', 3)], 'solana', T0 - 1));
+    expect(slice.priceHistory).toBe(before);
+  });
+
+  it('trims the price ring buffer by time window and row cap', () => {
+    let slice = emptyChainSlice();
+    const step = 1000;
+    const rows = PRICE_HISTORY_MAX_ROWS + 50;
+    for (let i = 0; i < rows; i += 1) {
+      slice = applyEnvelope(slice, env('quotes', [quote('raydium', i)], 'solana', T0 + i * step));
+    }
+    expect(slice.priceHistory.length).toBeLessThanOrEqual(PRICE_HISTORY_MAX_ROWS);
+    const last = slice.priceHistory[slice.priceHistory.length - 1];
+    const first = slice.priceHistory[0];
+    expect(last?.ts).toBe(T0 + (rows - 1) * step);
+    expect((last?.ts ?? 0) - (first?.ts ?? 0)).toBeLessThanOrEqual(PRICE_HISTORY_MINUTES * 60_000);
+  });
+
+  it('replaces opportunities, feeds, patterns and signals wholesale', () => {
+    let slice = applyEnvelope(emptyChainSlice(), env('opportunities', [OPPORTUNITY]));
+    slice = applyEnvelope(slice, env('opportunities', []));
+    expect(slice.opportunities).toEqual([]);
+    slice = applyEnvelope(slice, env('feed_status', LIVE_FEEDS));
+    expect(slice.feeds).toBe(LIVE_FEEDS);
+    slice = applyEnvelope(slice, env('patterns', [PATTERN]));
+    expect(slice.patterns).toEqual([PATTERN]);
+    slice = applyEnvelope(slice, env('signals', SIGNALS));
+    expect(slice.signals).toBe(SIGNALS);
+  });
+
+  it('upserts trades newest-first, de-duplicated by id, capped', () => {
+    let slice = applyEnvelope(emptyChainSlice(), env('trade', TRADE));
+    slice = applyEnvelope(slice, env('trade', { ...TRADE, status: 'reverted' }));
+    expect(slice.trades).toHaveLength(1);
+    expect(slice.trades[0]?.status).toBe('reverted');
+    slice = applyEnvelope(slice, env('paper_state', PAPER_STATE));
+    expect(slice.trades.map((t) => t.id)).toEqual([FAILED_TRADE.id, REVERTED_TRADE.id, TRADE.id]);
+    expect(slice.paperState).toBe(PAPER_STATE);
+    for (let i = 0; i < TRADES_MAX + 10; i += 1) {
+      slice = applyEnvelope(
+        slice,
+        env('trade', { ...TRADE, id: `solana-${String(i + 100)}`, ts: T0 + i }),
+      );
+    }
+    expect(slice.trades).toHaveLength(TRADES_MAX);
+  });
+
+  it('ignores chain_changed at slice level', () => {
+    const slice = emptyChainSlice();
+    expect(applyEnvelope(slice, env('chain_changed', { chain: 'ethereum' }))).toBe(slice);
+  });
+});
+
+describe('reduce: chain filtering and app-level actions', () => {
+  it('routes an envelope to the slice of its chain only', () => {
+    let state = initialState('solana');
+    state = reduce(state, {
+      type: 'envelope',
+      envelope: env('quotes', ETHEREUM_QUOTES, 'ethereum'),
+    });
+    expect(Object.keys(state.chains.solana.quotes)).toEqual([]);
+    expect(Object.keys(state.chains.ethereum.quotes).sort()).toEqual(['kraken', 'uniswap-v3-500']);
+    expect(state.chain).toBe('solana');
+  });
+
+  it('chain_changed switches the selected chain without touching slices', () => {
+    const state = initialState('solana');
+    const next = reduce(state, {
+      type: 'envelope',
+      envelope: env('chain_changed', { chain: 'ethereum' }),
+    });
+    expect(next.chain).toBe('ethereum');
+    expect(next.chains).toBe(state.chains);
+    expect(
+      reduce(next, { type: 'envelope', envelope: env('chain_changed', { chain: 'ethereum' }) }),
+    ).toBe(next);
+  });
+
+  it('select_chain is idempotent', () => {
+    const state = initialState('solana');
+    expect(reduce(state, { type: 'select_chain', chain: 'solana' })).toBe(state);
+    expect(reduce(state, { type: 'select_chain', chain: 'ethereum' }).chain).toBe('ethereum');
+  });
+
+  it('health seeds feed statuses only for chains without a feed_status envelope', () => {
+    let state = initialState();
+    state = reduce(state, { type: 'envelope', envelope: env('feed_status', LIVE_FEEDS) });
+    state = reduce(state, { type: 'health', health: health() });
+    expect(state.chains.solana.feeds).toBe(LIVE_FEEDS);
+    expect(state.health?.env).toBe('dev');
+    const h = health({
+      chains: {
+        solana: { source: 'live', feeds: FEEDS },
+        ethereum: { source: 'down', feeds: FEEDS },
+      },
+    });
+    state = reduce(state, { type: 'health', health: h });
+    expect(state.chains.ethereum.feeds).toEqual(FEEDS);
+  });
+
+  it('keeps a bounded, de-duplicated error list and dismisses by id', () => {
+    let state = initialState();
+    for (let i = 0; i < 8; i += 1) {
+      state = reduce(state, {
+        type: 'error',
+        source: 'GET /api/x',
+        message: `boom ${String(i % 6)}`,
+      });
+    }
+    expect(state.errors.length).toBeLessThanOrEqual(5);
+    expect(new Set(state.errors.map((e) => e.message)).size).toBe(state.errors.length);
+    const first = state.errors[0];
+    if (first === undefined) throw new Error('expected an error');
+    state = reduce(state, { type: 'dismiss_error', id: first.id });
+    expect(state.errors.find((e) => e.id === first.id)).toBeUndefined();
+  });
+
+  it('tracks pending flags and per-pattern pending ids', () => {
+    let state = initialState();
+    state = reduce(state, { type: 'pending', key: 'mining', value: true });
+    expect(state.pending.mining).toBe(true);
+    state = reduce(state, { type: 'pending_pattern', id: 'a', value: true });
+    state = reduce(state, { type: 'pending_pattern', id: 'b', value: true });
+    state = reduce(state, { type: 'pending_pattern', id: 'a', value: false });
+    expect(state.pending.patternIds).toEqual(['b']);
+  });
+
+  it('stores config, models, trades and the last mine run', () => {
+    let state = initialState();
+    state = reduce(state, { type: 'config', config: config() });
+    expect(state.config?.llm.enabled).toBe(true);
+    state = reduce(state, { type: 'trades', chain: 'ethereum', trades: [TRADE] });
+    expect(state.chains.ethereum.trades).toEqual([TRADE]);
+    expect(state.chains.solana.trades).toEqual([]);
+    const run = {
+      ts: T0,
+      model: 'm',
+      refusal: null,
+      trialsEvaluated: 3,
+      usage: null,
+      patternCount: 1,
+      error: null,
+    };
+    state = reduce(state, { type: 'mine_result', run });
+    expect(state.lastMineRun).toBe(run);
+  });
+});
+
+describe('derived helpers', () => {
+  it('maps feed statuses to a data source', () => {
+    expect(deriveDataSource([])).toBe('down');
+    expect(deriveDataSource(FEEDS)).toBe('simulated');
+    expect(deriveDataSource(LIVE_FEEDS)).toBe('live');
+    expect(deriveDataSource([...LIVE_FEEDS, ...FEEDS])).toBe('mixed');
+    expect(deriveDataSource(LIVE_FEEDS.map((f) => ({ ...f, health: 'down' as const })))).toBe(
+      'down',
+    );
+    expect(deriveDataSource([...FEEDS, { ...LIVE_FEEDS[0]!, health: 'down' }])).toBe('simulated');
+    expect(deriveDataSource([{ ...FEEDS[0]!, source: 'replay' }])).toBe('simulated');
+  });
+
+  it('falls back to the health source when no feed status is known', () => {
+    let state = initialState();
+    expect(dataSourceFor(state)).toBe('down');
+    state = reduce(state, {
+      type: 'health',
+      health: health({
+        chains: { solana: { source: 'live', feeds: [] }, ethereum: { source: 'mixed', feeds: [] } },
+      }),
+    });
+    expect(dataSourceFor(state)).toBe('live');
+    expect(dataSourceFor(state, 'ethereum')).toBe('mixed');
+  });
+
+  it('orders quotes and ranks opportunities by net bps', () => {
+    const slice = applyEnvelope(emptyChainSlice(), env('quotes', SOLANA_QUOTES));
+    const order = (id: string): number => ['binance', 'raydium', 'orca'].indexOf(id);
+    expect(sortedQuotes(slice, order).map((q) => q.venue)).toEqual(['binance', 'raydium', 'orca']);
+    const low = { ...OPPORTUNITY, buyVenue: 'orca', sellVenue: 'raydium', netBps: 1 };
+    const ranked = rankedOpportunities({ ...slice, opportunities: [low, OPPORTUNITY] });
+    expect(ranked.map((o) => o.netBps)).toEqual([8.3, 1]);
+  });
+});
+
+describe('createStore', () => {
+  it('notifies subscribers only when the state changes', () => {
+    const store = createStore();
+    let n = 0;
+    const unsubscribe = store.subscribe(() => {
+      n += 1;
+    });
+    store.dispatch({ type: 'select_chain', chain: 'solana' });
+    expect(n).toBe(0);
+    store.dispatch({ type: 'select_chain', chain: 'ethereum' });
+    expect(n).toBe(1);
+    unsubscribe();
+    store.dispatch({ type: 'select_chain', chain: 'solana' });
+    expect(n).toBe(1);
+    expect(store.getState().chain).toBe('solana');
+  });
+});

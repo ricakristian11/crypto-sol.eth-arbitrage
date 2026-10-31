@@ -3,8 +3,8 @@
  * the wire zod schemas; failures (network, HTTP status, shape) come back as `ApiResult` errors and
  * are surfaced in the UI, never thrown and never logged to the console.
  */
+import type { Chain } from '@arb/core';
 import type {
-  Chain,
   ChainWire,
   HealthWire,
   ModelsWire,
@@ -39,13 +39,12 @@ export interface ApiError {
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiError };
 
 interface IssueLike {
-  path: ReadonlyArray<PropertyKey>;
+  path: readonly PropertyKey[];
   message: string;
 }
 
 type SafeParseLike<T> =
-  | { success: true; data: T }
-  | { success: false; error: { issues: ReadonlyArray<IssueLike> } };
+  { success: true; data: T } | { success: false; error: { issues: readonly IssueLike[] } };
 
 /** Structural subset of a zod schema: lets the wire schemas be used without importing zod here. */
 export interface Parser<T> {
@@ -71,21 +70,21 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 /** `{ error: { code, message } }` (SECURITY §3.4), `{ error: 'text' }` or `{ message }`. */
 export function errorMessageFrom(json: unknown): string | null {
   if (!isRecord(json)) return null;
-  const err = json['error'];
+  const err = json.error;
   if (typeof err === 'string' && err !== '') return err;
   if (isRecord(err)) {
-    const msg = err['message'];
-    const code = err['code'];
+    const msg = err.message;
+    const code = err.code;
     if (typeof msg === 'string' && msg !== '') {
       return typeof code === 'string' && code !== '' ? `${code}: ${msg}` : msg;
     }
     if (typeof code === 'string' && code !== '') return code;
   }
-  const message = json['message'];
+  const message = json.message;
   return typeof message === 'string' && message !== '' ? message : null;
 }
 
-function issueText(issues: ReadonlyArray<IssueLike>): string {
+function issueText(issues: readonly IssueLike[]): string {
   const first = issues[0];
   if (first === undefined) return 'invalid payload';
   const path = first.path.map(String).join('.');
@@ -117,7 +116,7 @@ export async function request<T>(
   } catch (e) {
     return fail(null, `Network error: ${messageOf(e)}`);
   }
-  let text = '';
+  let text: string;
   try {
     text = await res.text();
   } catch (e) {
@@ -198,10 +197,17 @@ export const getSignals = (chain: Chain, signal?: AbortSignal): Promise<ApiResul
   request(withChain('/api/signals', chain), SignalsWireSchema, { signal });
 
 const PatternsSchema = PatternWireSchema.array();
-export const getPatterns = (chain: Chain, signal?: AbortSignal): Promise<ApiResult<PatternWire[]>> =>
+export const getPatterns = (
+  chain: Chain,
+  signal?: AbortSignal,
+): Promise<ApiResult<PatternWire[]>> =>
   request(withChain('/api/patterns', chain), PatternsSchema, { signal });
 
-export const putPattern = (chain: Chain, id: string, active: boolean): Promise<ApiResult<unknown>> =>
+export const putPattern = (
+  chain: Chain,
+  id: string,
+  active: boolean,
+): Promise<ApiResult<unknown>> =>
   request(withChain(`/api/patterns/${encodeURIComponent(id)}`, chain), acceptAny, {
     method: 'PUT',
     body: { active },
@@ -247,19 +253,19 @@ function pickString(rec: Record<string, unknown>, keys: readonly string[]): stri
 const DEFAULT_REFUSAL = 'The model declined to propose rules for this digest.';
 
 function refusalFrom(rec: Record<string, unknown>): string | null {
-  const r = rec['refusal'];
+  const r = rec.refusal;
   if (typeof r === 'string' && r !== '') return r;
   if (r === true) return DEFAULT_REFUSAL;
   if (isRecord(r)) return pickString(r, ['message', 'reason', 'text']) ?? DEFAULT_REFUSAL;
-  if (rec['refused'] === true) return pickString(rec, ['reason', 'message']) ?? DEFAULT_REFUSAL;
-  const stop = rec['stopReason'] ?? rec['stop_reason'];
+  if (rec.refused === true) return pickString(rec, ['reason', 'message']) ?? DEFAULT_REFUSAL;
+  const stop = rec.stopReason ?? rec.stop_reason;
   if (stop === 'refusal') return DEFAULT_REFUSAL;
   return null;
 }
 
 function usageFrom(rec: Record<string, unknown>): MineUsage | null {
-  const u = rec['usage'];
-  const cost = rec['cost'];
+  const u = rec.usage;
+  const cost = rec.cost;
   const usageRec = isRecord(u) ? u : null;
   const costRec = isRecord(cost) ? cost : null;
   const inputTokens = usageRec ? pickNumber(usageRec, ['inputTokens', 'input_tokens']) : null;
@@ -303,7 +309,7 @@ export function parseMineResult(json: unknown): MineResult {
       break;
     }
   }
-  const source = isRecord(json['source']) ? json['source'] : null;
+  const source = isRecord(json.source) ? json.source : null;
   return {
     patterns,
     refusal: refusalFrom(json),

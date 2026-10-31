@@ -1,4 +1,4 @@
-import type { Chain } from '@arb/core/wire';
+import type { Chain } from '@arb/core';
 import { chainLabel } from '../lib/venues.js';
 import type { ChainSink } from '../state/actions.js';
 import { selectModel, switchChain } from '../state/actions.js';
@@ -37,7 +37,11 @@ const ENV_TONE: Readonly<Record<string, Tone>> = { dev: 'accent', beta: 'warning
 export function EnvBadge() {
   const env = useSelector((s) => s.config?.env ?? s.health?.env ?? null);
   return (
-    <Chip tone={env === null ? 'neutral' : (ENV_TONE[env] ?? 'neutral')} testId="env-badge" title="APP_ENV">
+    <Chip
+      tone={env === null ? 'neutral' : (ENV_TONE[env] ?? 'neutral')}
+      testId="env-badge"
+      title="APP_ENV"
+    >
       {env === null ? 'env ?' : env.toUpperCase()}
     </Chip>
   );
@@ -75,9 +79,8 @@ export function ModelPicker() {
   const llm = useSelector((s) => s.config?.llm ?? null);
   const models = useSelector((s) => s.models);
   const pending = useSelector((s) => s.pending.model);
-  if (llm === null || !llm.enabled) return null;
-  const labelFor = (id: string): string =>
-    models?.allowed.find((m) => m.id === id)?.label ?? id;
+  if (!llm?.enabled) return null;
+  const labelFor = (id: string): string => models?.allowed.find((m) => m.id === id)?.label ?? id;
   const selected = llm.selectedModel ?? models?.selected ?? '';
   return (
     <label className="flex items-center gap-2 text-xs text-ink-2">
@@ -124,8 +127,7 @@ export function Header({ socket }: { socket?: ChainSink }) {
     <header className="card flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-base font-semibold tracking-tight text-ink">
-          SOL / ETH arbitrage{' '}
-          <span className="font-normal text-ink-2">paper trading</span>
+          SOL / ETH arbitrage <span className="font-normal text-ink-2">paper trading</span>
         </h1>
       </div>
       <ChainSwitch socket={socket} />

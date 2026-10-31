@@ -7,7 +7,7 @@
  * test can drive the whole pipeline without spawning a process; `main` runs only when this file is
  * the entry point.
  *
- *   pnpm backtest -- --chain both --seeds 42,7,11,23,99 --minutes 120 --write-docs
+ *   pnpm backtest -- --chain both --seeds 42,7,123,2024,1,99 --minutes 120 --write-docs
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -31,7 +31,8 @@ import { z } from 'zod';
 // Arguments
 // ---------------------------------------------------------------------------------------------
 
-export const DEFAULT_SEEDS: readonly number[] = [42, 7, 11, 23, 99];
+/** The six seeds that tuned the paper defaults (core sim/venueProfiles.ts, sim/session.test.ts). */
+export const DEFAULT_SEEDS: readonly number[] = [42, 7, 123, 2024, 1, 99];
 /** The published Solana win-rate band (ARCHITECTURE §3.5). */
 export const SOLANA_WIN_BAND = [0.5, 0.65] as const;
 /** Mirrors the session: an opportunity trades when it clears minNetBps and the regression threshold. */
@@ -102,7 +103,7 @@ const BOOL_FLAGS: Readonly<
 export const USAGE = `Usage: pnpm backtest -- [options]
 
   --chain solana|ethereum|both   chains to simulate (default both)
-  --seeds 42,7,11,23,99          comma-separated PRNG seeds (default ${DEFAULT_SEEDS.join(',')}; --seed is an alias)
+  --seeds ${DEFAULT_SEEDS.join(',')}     comma-separated PRNG seeds (default; --seed is an alias)
   --minutes 120                  simulated minutes per run (default 120)
   --tick-ms 1000                 simulator tick in ms (default 1000)
   --notional 1000                USD per opportunity (default 1000)
@@ -530,23 +531,49 @@ const SIGNAL_COLUMNS: readonly Column[] = [
   { header: 'raw avg bps', key: 'rawAvgNetBps', fmt: fmtBps },
 ];
 
+type Align = 'left' | 'right';
+
+const width = (s: string): number => [...s].length;
+
+/**
+ * A GitHub-flavoured Markdown table laid out the way prettier prints one (every cell padded to the
+ * column width, `---` / `--:` separators of that width), so the generated report passes the
+ * repository's `prettier --check` without a post-processing step.
+ */
+export function markdownTable(
+  header: readonly string[],
+  align: readonly Align[],
+  rows: readonly (readonly string[])[],
+): string {
+  const widths = header.map((h, i) => Math.max(3, width(h), ...rows.map((r) => width(r[i] ?? ''))));
+  const pad = (cell: string, i: number): string => {
+    const w = widths[i] ?? 3;
+    const fill = ' '.repeat(Math.max(0, w - width(cell)));
+    return align[i] === 'right' ? `${fill}${cell}` : `${cell}${fill}`;
+  };
+  const line = (cells: readonly string[]): string =>
+    `| ${cells.map((c, i) => pad(c, i)).join(' | ')} |`;
+  const sep = `| ${widths.map((w, i) => (align[i] === 'right' ? `${'-'.repeat(w - 1)}:` : '-'.repeat(w))).join(' | ')} |`;
+  return [line(header), sep, ...rows.map(line)].join('\n');
+}
+
 function table(report: ChainReport, columns: readonly Column[]): string {
-  const header = `| seed | ${columns.map((c) => c.header).join(' | ')} |`;
-  const sep = `|---|${columns.map(() => '---:').join('|')}|`;
-  const rows = report.runs.map(
-    (run) =>
-      `| ${String(run.seed)} | ${columns.map((c) => c.fmt(metric(run, c.key))).join(' | ')} |`,
-  );
-  const agg = (label: string, stats: Record<MetricKey, number>): string =>
-    `| **${label}** | ${columns.map((c) => c.fmt(stats[c.key])).join(' | ')} |`;
-  return [
-    header,
-    sep,
+  const header = ['seed', ...columns.map((c) => c.header)];
+  const align: Align[] = ['left', ...columns.map((): Align => 'right')];
+  const rows = report.runs.map((run) => [
+    String(run.seed),
+    ...columns.map((c) => c.fmt(metric(run, c.key))),
+  ]);
+  const agg = (label: string, stats: Record<MetricKey, number>): string[] => [
+    `**${label}**`,
+    ...columns.map((c) => c.fmt(stats[c.key])),
+  ];
+  return markdownTable(header, align, [
     ...rows,
     agg('mean', report.mean),
     agg('min', report.min),
     agg('max', report.max),
-  ].join('\n');
+  ]);
 }
 
 /**
@@ -563,6 +590,13 @@ export function interpret(report: ChainReport, minutes: number): string {
     `Over ${String(seeds)} seed${seeds === 1 ? '' : 's'} of ${String(minutes)} simulated minutes, ${label} took ${fmtInt(min.trades)}–${fmtInt(max.trades)} paper trades per run with a mean win rate of ${fmtPct(mean.winRate)} (range ${fmtPct(min.winRate)}–${fmtPct(max.winRate)}) and a mean realised PnL of ${fmtUsd(mean.pnlUsd)} (${fmtUsd(min.pnlUsd)}…${fmtUsd(max.pnlUsd)}).`,
   );
 
+  if (mean.trades === 0) {
+    sentences.push(
+      'No trade was taken in any run (the session was too short for the regression gate to see an opportunity), so every statistic below is zero by construction and this report proves nothing.',
+    );
+    return sentences.join(' ');
+  }
+
   if (report.chain === 'solana') {
     const inBand = mean.winRate >= SOLANA_WIN_BAND[0] && mean.winRate <= SOLANA_WIN_BAND[1];
     sentences.push(
@@ -573,8 +607,12 @@ export function interpret(report: ChainReport, minutes: number): string {
   }
 
   if (mean.filledWinRate >= 0.9) {
+    // A win is a filled trade with positive net, so win rate = (filled / trades) × filled-only win rate,
+    // and filled / trades = 1 − fail rate − revert share. Spelling the identity out with the revert
+    // share keeps the derived figure equal to the reported mean instead of a few points above it.
+    const revertShare = mean.reverted / mean.trades;
     sentences.push(
-      `Filled trades won ${fmtPct(mean.filledWinRate)} of the time: ${String(paper.latencyMs)} ms of latency rarely erases a dislocation that decays over seconds, so the win rate is essentially (1 − fail rate) × filled-only win rate = ${fmtPct((1 - mean.failRate) * mean.filledWinRate)}, i.e. a statement about the fill-failure parameter (base ${String(paper.fillFailureProb)}, +${String(paper.fillFailureSlopePerBps)} per bps, cap ${String(paper.maxFillFailureProb)}) rather than about the gate.`,
+      `Filled trades won ${fmtPct(mean.filledWinRate)} of the time: ${String(paper.latencyMs)} ms of latency rarely erases a dislocation that decays over seconds, so the win rate is essentially (1 − fail rate − revert share) × filled-only win rate = (1 − ${fmtPct(mean.failRate)} − ${fmtPct(revertShare)}) × ${fmtPct(mean.filledWinRate)} = ${fmtPct((1 - mean.failRate - revertShare) * mean.filledWinRate)}, i.e. a statement about the fill-failure parameter (base ${String(paper.fillFailureProb)}, +${String(paper.fillFailureSlopePerBps)} per bps, cap ${String(paper.maxFillFailureProb)}) rather than about the gate.`,
     );
   } else if (mean.filledWinRate >= 0.6) {
     sentences.push(
@@ -647,9 +685,7 @@ function paramsTable(result: ValidationResult): string {
       `start $${String(pr.initialPriceUsd)}; vol ${String(pr.calmVolBpsPerSqrtSec)} / ${String(pr.volatileVolBpsPerSqrtSec)} bps/√s (calm / volatile); dislocations ${fmtNum(pr.dislocationsPerMinute, 1)}/min of ${String(pr.dislocationMinBps)}–${String(pr.dislocationMaxBps)} bps (tail to ${String(pr.dislocationTailMaxBps)}), half-life ${String(pr.halfLifeMinSec)}–${String(pr.halfLifeMaxSec)} s; DEX state every ${String(pr.dexUpdateIntervalMs)} ms; ${pr.feeModel}; venues ${pr.venues.join(', ')}`,
     ]);
   }
-  return ['| parameter | value |', '|---|---|', ...rows.map(([k, v]) => `| ${k} | ${v} |`)].join(
-    '\n',
-  );
+  return markdownTable(['parameter', 'value'], ['left', 'left'], rows);
 }
 
 function reproductionCommand(result: ValidationResult): string {

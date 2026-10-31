@@ -3,7 +3,7 @@
  * exports venue ids (as a zod enum) but not the registry, so labels, kinds and quote assets are
  * mirrored here from `packages/core/src/venues.ts`. Unknown ids fall back to the raw id.
  */
-import type { Chain } from '@arb/core/wire';
+import type { Chain } from '@arb/core';
 import { VenueIdSchema } from '@arb/core/wire';
 
 export type VenueKind = 'cex' | 'dex';

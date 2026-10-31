@@ -8,6 +8,7 @@ import {
   UsageError,
   ValidationResultSchema,
   interpret,
+  markdownTable,
   parseBacktestArgs,
   renderReport,
   runCli,
@@ -23,7 +24,8 @@ describe('backtest argument parsing', () => {
   it('applies the documented defaults', () => {
     const a = parseBacktestArgs([]);
     expect(a.chain).toBe('both');
-    expect(a.seeds).toEqual([42, 7, 11, 23, 99]);
+    // the six seeds that tuned the paper defaults (packages/core/src/sim/venueProfiles.ts)
+    expect(a.seeds).toEqual([42, 7, 123, 2024, 1, 99]);
     expect(a.minutes).toBe(120);
     expect(a.tickMs).toBe(1_000);
     expect(a.notional).toBe(1_000);
@@ -85,6 +87,50 @@ describe('backtest argument parsing', () => {
     expect(runCli(['--help'], { log: (l) => logs.push(l) })).toBe(0);
     expect(logs.join('\n')).toContain('--write-docs');
   });
+
+  it('exits 1 when the Solana mean win rate leaves the band, 0 with --no-assert or without Solana', () => {
+    // One 60 s tick cannot produce a trade, so the Solana win rate is 0 for every seed: a deterministic
+    // out-of-band run that finishes in milliseconds (the report goes to `log`, nothing is written).
+    const tiny = ['--seed', '42', '--minutes', '1', '--tick-ms', '60000'];
+    const io = (lines: string[]): Parameters<typeof runCli>[1] => ({
+      log: (l) => lines.push(l),
+      error: (l) => lines.push(l),
+    });
+    const failing: string[] = [];
+    expect(runCli(['--chain', 'solana', ...tiny], io(failing))).toBe(1);
+    expect(failing.join('\n')).toContain('FAIL: Solana mean win rate 0.000 OUTSIDE [0.5, 0.65]');
+
+    const warned: string[] = [];
+    expect(runCli(['--chain', 'solana', ...tiny, '--no-assert'], io(warned))).toBe(0);
+    expect(warned.join('\n')).toContain('WARN (--no-assert): Solana mean win rate 0.000 OUTSIDE');
+
+    const ethOnly: string[] = [];
+    expect(runCli(['--chain', 'ethereum', ...tiny], io(ethOnly))).toBe(0);
+    expect(ethOnly.join('\n')).not.toContain('Solana mean win rate');
+  });
+});
+
+describe('markdownTable', () => {
+  it('pads every cell to the column width and writes prettier-style separators', () => {
+    const text = markdownTable(
+      ['seed', 'win rate', 'x'],
+      ['left', 'right', 'right'],
+      [
+        ['42', '57.0 %', '1'],
+        ['**mean**', '100.0 %', '12'],
+      ],
+    );
+    expect(text).toBe(
+      [
+        '| seed     | win rate |   x |',
+        '| -------- | -------: | --: |',
+        '| 42       |   57.0 % |   1 |',
+        '| **mean** |  100.0 % |  12 |',
+      ].join('\n'),
+    );
+    const lengths = new Set(text.split('\n').map((l) => l.length));
+    expect(lengths.size).toBe(1);
+  });
 });
 
 describe('validation pipeline (seeds 42 and 7, 60 simulated minutes, both chains)', () => {
@@ -137,10 +183,19 @@ describe('validation pipeline (seeds 42 and 7, 60 simulated minutes, both chains
     for (const section of REPORT_SECTIONS) expect(report).toContain(section);
     expect(report).toContain('# Validation report');
     expect(report).toContain('### Interpretation');
-    expect(report).toContain('| **mean** |');
-    expect(report).toContain('| **min** |');
-    expect(report).toContain('| **max** |');
-    for (const seed of SEEDS) expect(report).toContain(`| ${String(seed)} |`);
+    const tableLines = report.split('\n').filter((l) => l.startsWith('|'));
+    for (const label of ['**mean**', '**min**', '**max**', ...SEEDS.map(String)]) {
+      // first cell is the label, padded to the column width (no dynamic RegExp: SECURITY §3.8)
+      const rows = tableLines.filter((l) => l.startsWith(`| ${label} `));
+      expect(rows.length, label).toBe(4);
+      for (const row of rows) expect(row.slice(2 + label.length)).toMatch(/^ *\| /);
+    }
+    // tables are laid out the way prettier prints them, so `prettier --check docs` stays green
+    expect(tableLines.length).toBeGreaterThan(40);
+    for (const line of tableLines) expect(line).toMatch(/^\| .* \|$/);
+    expect(report).toMatch(/^\| seed {5}\| trades \|/m);
+    expect(report).toMatch(/^\| -{8} \| -{5}: \|/m);
+    expect(report).toMatch(/^\| parameter {22}\| value {2,}\|$/m);
     expect(report).toContain('fill failure base 0.25, +0.01 per bps of expected net, cap 0.55');
     expect(report).toContain('latency 12000 ms');
     expect(report).toContain(
@@ -201,5 +256,40 @@ describe('validation pipeline (seeds 42 and 7, 60 simulated minutes, both chains
     expect(other).not.toBe(text);
     expect(other).toContain('below the published');
     expect(other).toContain('loses money');
+  });
+
+  it('the Solana win-rate identity reproduces the reported mean (reverts are not wins)', () => {
+    const solana = json.chains.find((c) => c.chain === 'solana');
+    expect(solana).toBeDefined();
+    if (solana === undefined) return;
+    // win = filled trade with positive net, so win rate = (1 − fail rate − revert share) × filled-only win
+    const pinned = {
+      ...solana,
+      mean: {
+        ...solana.mean,
+        trades: 100,
+        filled: 50,
+        reverted: 10,
+        failed: 40,
+        failRate: 0.4,
+        filledWinRate: 0.96,
+        winRate: 0.48,
+      },
+    };
+    const text = interpret(pinned, MINUTES);
+    expect(text).toContain('(1 − 40.0 % − 10.0 %) × 96.0 % = 48.0 %');
+    // and a run without a single trade says so instead of reasoning about empty statistics
+    const first = solana.runs[0];
+    expect(first).toBeDefined();
+    if (first === undefined) return;
+    const empty = {
+      ...solana,
+      runs: [{ ...first, trades: 0, filled: 0, reverted: 0, failed: 0, winRate: 0 }],
+      mean: { ...solana.mean, trades: 0, filled: 0, reverted: 0, failed: 0, winRate: 0 },
+    };
+    const none = interpret(empty, MINUTES);
+    expect(none).toContain('No trade was taken');
+    expect(none).not.toContain('Filled trades won');
+    expect(none).not.toContain('NaN');
   });
 });

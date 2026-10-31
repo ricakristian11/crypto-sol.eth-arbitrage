@@ -4,7 +4,8 @@
  * backoff. Dependency-free; the WebSocket constructor, timers and randomness are injectable so the
  * client is unit-tested without a server.
  */
-import type { Chain, WsEnvelope } from '@arb/core/wire';
+import type { Chain } from '@arb/core';
+import type { WsEnvelope } from '@arb/core/wire';
 import { WsEnvelopeSchema } from '@arb/core/wire';
 import type { ConnectionStatus } from './store.js';
 
@@ -61,11 +62,11 @@ export function backoffDelay(
 }
 
 export function createSocketClient(options: SocketClientOptions): SocketClient {
-  const WebSocketImpl: WebSocketCtor =
-    options.WebSocketImpl ?? (globalThis.WebSocket as unknown as WebSocketCtor);
+  const WebSocketImpl: WebSocketCtor = options.WebSocketImpl ?? globalThis.WebSocket;
   const schedule = options.schedule ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
   const cancel =
-    options.cancel ?? ((handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>));
+    options.cancel ??
+    ((handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>));
   const random = options.random ?? Math.random;
   const baseDelayMs = options.baseDelayMs ?? 500;
   const maxDelayMs = options.maxDelayMs ?? 30_000;
@@ -114,7 +115,8 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     const parsed = WsEnvelopeSchema.safeParse(json);
     if (!parsed.success) {
       invalid += 1;
-      if (invalid <= 3) reportError('WebSocket: received a message that does not match the wire schema');
+      if (invalid <= 3)
+        reportError('WebSocket: received a message that does not match the wire schema');
       return;
     }
     // A valid envelope means the server is alive: start the next backoff from scratch.

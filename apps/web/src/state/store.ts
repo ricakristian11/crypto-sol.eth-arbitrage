@@ -5,8 +5,8 @@
  * through `useSyncExternalStore`. No dependencies beyond React and the wire types.
  */
 import { createContext, useContext, useSyncExternalStore } from 'react';
+import type { Chain } from '@arb/core';
 import type {
-  Chain,
   FeedStatusWire,
   HealthWire,
   ModelsWire,
@@ -144,13 +144,17 @@ export type Action =
 
 let errorSeq = 0;
 
-function pushPriceRow(history: PriceRow[], ts: number, quotes: readonly VenueQuoteWire[]): PriceRow[] {
+function pushPriceRow(
+  history: PriceRow[],
+  ts: number,
+  quotes: readonly VenueQuoteWire[],
+): PriceRow[] {
   if (quotes.length === 0) return history;
   const mids: Record<string, number> = {};
   for (const q of quotes) mids[q.venue] = q.mid;
   const last = history[history.length - 1];
   let next: PriceRow[];
-  if (last !== undefined && last.ts === ts) {
+  if (last?.ts === ts) {
     next = [...history.slice(0, -1), { ts, mids: { ...last.mids, ...mids } }];
   } else if (last !== undefined && ts < last.ts) {
     // Out-of-order (REST after WS): keep the newer row, ignore the stale one.

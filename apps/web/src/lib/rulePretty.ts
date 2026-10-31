@@ -2,7 +2,7 @@
  * Renders a PatternRule's `when` expression tree as readable text (ARCHITECTURE §3.7). No eval,
  * no JSON dumps: a reader should understand the rule without knowing the DSL.
  */
-import type { Expr, PatternRule } from '@arb/core/wire';
+import type { Expr, PatternRule } from '@arb/core';
 import { fmtBps, fmtPct, fmtUsd } from './format.js';
 
 export const FEATURE_LABELS: Readonly<Record<string, string>> = {
@@ -83,7 +83,10 @@ export function exprTreeText(expr: Expr): string {
 }
 
 /** Scope line: `any chain · buy raydium → sell orca` (venues optional). */
-export function prettyScope(rule: PatternRule, label: (venueId: string) => string = (v) => v): string {
+export function prettyScope(
+  rule: PatternRule,
+  label: (venueId: string) => string = (v) => v,
+): string {
   const chain = rule.chain === 'any' ? 'any chain' : rule.chain;
   const legs: string[] = [];
   if (rule.buyVenue !== undefined) legs.push(`buy ${label(rule.buyVenue)}`);
@@ -94,7 +97,8 @@ export function prettyScope(rule: PatternRule, label: (venueId: string) => strin
 
 /** Thresholds line: `net ≥ 5.0 bps · notional ≤ $1,000.00 · edge +8.0 bps · confidence 70.0%`. */
 export function prettyThresholds(rule: PatternRule): string {
-  const edge = rule.expectedEdgeBps > 0 ? `+${fmtBps(rule.expectedEdgeBps)}` : fmtBps(rule.expectedEdgeBps);
+  const edge =
+    rule.expectedEdgeBps > 0 ? `+${fmtBps(rule.expectedEdgeBps)}` : fmtBps(rule.expectedEdgeBps);
   return [
     `net ≥ ${fmtBps(rule.minNetBps)}`,
     `notional ≤ ${fmtUsd(rule.maxNotionalUsd)}`,

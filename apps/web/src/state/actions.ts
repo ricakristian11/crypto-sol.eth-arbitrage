@@ -2,7 +2,8 @@
  * Side-effecting actions: REST calls that feed results (or errors) into the store. Components call
  * these with `void action(...)`; nothing here throws.
  */
-import type { Chain, PaperSettingsPatchWire } from '@arb/core/wire';
+import type { Chain } from '@arb/core';
+import type { PaperSettingsPatchWire } from '@arb/core/wire';
 import * as api from './api.js';
 import type { ApiResult } from './api.js';
 import type { Pending, Store } from './store.js';
@@ -51,7 +52,10 @@ export async function refreshChain(store: Store, chain: Chain): Promise<void> {
   }
   const paper = surface(store, 'GET /api/paper/state', paperState);
   if (paper !== null) {
-    store.dispatch({ type: 'envelope', envelope: { type: 'paper_state', chain, ts, payload: paper } });
+    store.dispatch({
+      type: 'envelope',
+      envelope: { type: 'paper_state', chain, ts, payload: paper },
+    });
   }
   const tradeList = surface(store, 'GET /api/paper/trades', trades);
   if (tradeList !== null) store.dispatch({ type: 'trades', chain, trades: tradeList });
@@ -62,7 +66,10 @@ export async function refreshChain(store: Store, chain: Chain): Promise<void> {
   if (patterns !== null) {
     const list = surface(store, 'GET /api/patterns', patterns);
     if (list !== null) {
-      store.dispatch({ type: 'envelope', envelope: { type: 'patterns', chain, ts, payload: list } });
+      store.dispatch({
+        type: 'envelope',
+        envelope: { type: 'patterns', chain, ts, payload: list },
+      });
     }
   }
 }
@@ -157,7 +164,11 @@ export async function resetPaper(store: Store, chain: Chain): Promise<void> {
   await withPending(store, 'reset', async () => {
     const result = await api.postPaperReset(chain);
     if (!result.ok) {
-      store.dispatch({ type: 'error', source: 'POST /api/paper/reset', message: result.error.message });
+      store.dispatch({
+        type: 'error',
+        source: 'POST /api/paper/reset',
+        message: result.error.message,
+      });
       return;
     }
     await refreshChain(store, chain);
@@ -169,7 +180,11 @@ export async function mine(store: Store, chain: Chain, model?: string): Promise<
     const result = await api.postMine(chain, model);
     const ts = Date.now();
     if (!result.ok) {
-      store.dispatch({ type: 'error', source: 'POST /api/patterns/mine', message: result.error.message });
+      store.dispatch({
+        type: 'error',
+        source: 'POST /api/patterns/mine',
+        message: result.error.message,
+      });
       store.dispatch({
         type: 'mine_result',
         run: {

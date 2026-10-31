@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { Chain, OpportunityViewWire, VenueQuoteWire } from '@arb/core/wire';
+import type { Chain } from '@arb/core';
+import type { OpportunityViewWire, VenueQuoteWire } from '@arb/core/wire';
 import { fmtAge, fmtBps, fmtBpsSigned, fmtUsd, fmtUsdSigned } from '../lib/format.js';
 import { pairLabel, venueKind, venueLabel, venueOrder, venueQuoteAsset } from '../lib/venues.js';
 import { rankedOpportunities, sortedQuotes, useChainSlice, useSelector } from '../state/store.js';
@@ -27,7 +28,9 @@ interface VenueTableProps {
 
 export function VenueTable({ chain, quotes, now }: VenueTableProps) {
   if (quotes.length === 0) {
-    return <EmptyState testId="venue-table-empty">No quotes yet for {pairLabel(chain)}.</EmptyState>;
+    return (
+      <EmptyState testId="venue-table-empty">No quotes yet for {pairLabel(chain)}.</EmptyState>
+    );
   }
   return (
     <div className="overflow-x-auto">
@@ -41,7 +44,11 @@ export function VenueTable({ chain, quotes, now }: VenueTableProps) {
             <th scope="col" className="num">
               Sell
             </th>
-            <th scope="col" className="num" title="LP fee (DEX) or taker fee (CEX, base tier, as of 2026-10)">
+            <th
+              scope="col"
+              className="num"
+              title="LP fee (DEX) or taker fee (CEX, base tier, as of 2026-10)"
+            >
               LP / taker
             </th>
             <th scope="col" className="num">
@@ -112,7 +119,10 @@ export function OpportunityCard({ opp, rank }: { opp: OpportunityViewWire; rank:
             {venueLabel(opp.sellVenue)}
           </h3>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <Chip tone={opp.executionClass === 'atomic' ? 'accent' : 'neutral'} testId="execution-class">
+            <Chip
+              tone={opp.executionClass === 'atomic' ? 'accent' : 'neutral'}
+              testId="execution-class"
+            >
               {opp.executionClass === 'atomic' ? 'atomic (DEX→DEX)' : 'inventory (CEX leg)'}
             </Chip>
             {gate !== null ? (
@@ -148,10 +158,22 @@ export function OpportunityCard({ opp, rank }: { opp: OpportunityViewWire; rank:
           <Kv k="Quote age" v={fmtAge(opp.quoteAgeMs)} testId="quote-age" />
         </div>
         <div className="space-y-1">
-          <FeeLine id="buy-lp-taker" label={`LP/taker fee, buy leg`} usd={opp.fees.buyLpOrTakerUsd} />
-          <FeeLine id="sell-lp-taker" label={`LP/taker fee, sell leg`} usd={opp.fees.sellLpOrTakerUsd} />
+          <FeeLine
+            id="buy-lp-taker"
+            label={`LP/taker fee, buy leg`}
+            usd={opp.fees.buyLpOrTakerUsd}
+          />
+          <FeeLine
+            id="sell-lp-taker"
+            label={`LP/taker fee, sell leg`}
+            usd={opp.fees.sellLpOrTakerUsd}
+          />
           <FeeLine id="buy-network" label="Network fee, buy leg" usd={opp.fees.buyNetworkFeeUsd} />
-          <FeeLine id="sell-network" label="Network fee, sell leg" usd={opp.fees.sellNetworkFeeUsd} />
+          <FeeLine
+            id="sell-network"
+            label="Network fee, sell leg"
+            usd={opp.fees.sellNetworkFeeUsd}
+          />
           <FeeLine id="impact" label="Price impact / slippage" usd={opp.fees.impactUsd} />
           <FeeLine id="rebalance" label="Rebalance cost" usd={opp.fees.rebalanceUsd} />
           <div className="border-t border-grid pt-1">
@@ -204,8 +226,8 @@ export function OpportunityCards({
   if (opportunities.length === 0) {
     return (
       <EmptyState testId="opportunities-empty">
-        No arbitrage opportunities on {pairLabel(chain)} right now: every venue pair is below its fee
-        hurdle.
+        No arbitrage opportunities on {pairLabel(chain)} right now: every venue pair is below its
+        fee hurdle.
       </EmptyState>
     );
   }
