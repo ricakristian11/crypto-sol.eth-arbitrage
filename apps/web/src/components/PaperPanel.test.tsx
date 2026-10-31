@@ -1,0 +1,118 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PAPER_STATE, SIGNALS, T0 } from '../__fixtures__/wire.js';
+import { createStore, initialState } from '../state/store.js';
+import { fixtureStore, renderWithStore, stubFetch } from '../test/helpers.js';
+import { PaperPanel, TRADE_STATUS_TONE } from './PaperPanel.js';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('PaperPanel', () => {
+  it('renders stat tiles, the equity chart, balances and the trade log with status chips', () => {
+    renderWithStore(<PaperPanel />);
+    expect(screen.getByTestId('paper-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('stat-equity')).toHaveTextContent('$20,006.20');
+    expect(screen.getByTestId('stat-pnl')).toHaveTextContent('+$6.20');
+    expect(screen.getByTestId('stat-trades')).toHaveTextContent('3');
+    expect(screen.getByTestId('stat-win-rate')).toHaveTextContent('33.3%');
+    expect(screen.getByTestId('stat-drawdown')).toHaveTextContent('$0.10');
+    expect(screen.getByTestId('paper-equity')).toBeInTheDocument();
+
+    const balances = screen.getByTestId('balances-table');
+    const raydium = within(balances).getByTestId('balance-row-raydium');
+    expect(raydium).toHaveTextContent('27.0000'); // 27 SOL
+    expect(raydium).toHaveTextContent('5,000.00'); // USDC
+    expect(raydium).toHaveTextContent('$10,003.10'); // 27 × 185.3 + 5000
+
+    const trades = screen.getByTestId('trades-table');
+    const rows = within(trades).getAllByTestId('trade-row');
+    expect(rows.map((r) => r.getAttribute('data-status'))).toEqual([
+      'failed',
+      'reverted',
+      'filled',
+    ]);
+    expect(
+      within(trades)
+        .getAllByTestId('trade-status')
+        .map((c) => c.textContent),
+    ).toEqual(['failed', 'reverted', 'filled']);
+    expect(rows[2]).toHaveTextContent('+$0.61');
+    expect(rows[2]).toHaveTextContent('612 ms');
+    expect(TRADE_STATUS_TONE.filled).toBe('good');
+  });
+
+  it('shows an empty state before the ledger arrives', () => {
+    renderWithStore(<PaperPanel />, createStore(initialState()));
+    expect(screen.getByTestId('paper-empty')).toBeInTheDocument();
+  });
+
+  it('switches the curve between equity and realised PnL', () => {
+    renderWithStore(<PaperPanel />);
+    expect(screen.getByTestId('paper-equity')).toHaveTextContent('Equity (mark-to-market)');
+    fireEvent.click(screen.getByRole('button', { name: 'Realised PnL' }));
+    expect(screen.getByTestId('paper-equity')).toHaveTextContent('Realised PnL (cumulative)');
+  });
+
+  it('saves settings through PUT /api/paper/settings and refreshes the state', async () => {
+    const { calls } = stubFetch({
+      '/api/paper/settings': {},
+      '/api/paper/state': {
+        ...PAPER_STATE,
+        settings: { notionalUsd: 2500, minNetBps: 3, autoTrade: false },
+      },
+    });
+    const store = fixtureStore();
+    renderWithStore(<PaperPanel />, store);
+    fireEvent.change(screen.getByTestId('settings-notional'), { target: { value: '2500' } });
+    fireEvent.change(screen.getByTestId('settings-min-net-bps'), { target: { value: '3' } });
+    fireEvent.click(screen.getByTestId('settings-auto-trade'));
+    fireEvent.click(screen.getByTestId('settings-save'));
+    expect(calls[0]).toEqual({
+      url: '/api/paper/settings?chain=solana',
+      method: 'PUT',
+      body: { notionalUsd: 2500, minNetBps: 3, autoTrade: false },
+    });
+    await waitFor(() => {
+      expect(store.getState().chains.solana.paperState?.settings.notionalUsd).toBe(2500);
+    });
+    expect(screen.getByTestId<HTMLInputElement>('settings-auto-trade').checked).toBe(false);
+  });
+
+  it('rejects out-of-range settings locally', () => {
+    const { calls } = stubFetch({});
+    renderWithStore(<PaperPanel />);
+    fireEvent.change(screen.getByTestId('settings-notional'), { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('settings-save'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Notional must be between');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('resets only after confirmation', async () => {
+    const { calls } = stubFetch({
+      '/api/paper/reset': {},
+      '/api/prices': [],
+      '/api/opportunities': [],
+      '/api/paper/state': PAPER_STATE,
+      '/api/paper/trades': [],
+      '/api/signals': SIGNALS,
+      '/api/patterns': [],
+    });
+    const store = fixtureStore();
+    renderWithStore(<PaperPanel />, store);
+    fireEvent.click(screen.getByTestId('reset-button'));
+    expect(screen.getByTestId('reset-confirm')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('reset-confirm-no'));
+    expect(screen.queryByTestId('reset-confirm')).toBeNull();
+    expect(calls).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('reset-button'));
+    fireEvent.click(screen.getByTestId('reset-confirm-yes'));
+    expect(calls[0]).toEqual({ url: '/api/paper/reset?chain=solana', method: 'POST', body: {} });
+    await waitFor(() => {
+      expect(store.getState().pending.reset).toBe(false);
+    });
+    expect(calls.some((c) => c.url.startsWith('/api/paper/state'))).toBe(true);
+    expect(T0).toBeGreaterThan(0);
+  });
+});
