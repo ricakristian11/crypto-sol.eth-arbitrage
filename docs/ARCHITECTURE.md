@@ -71,16 +71,20 @@ USDT/USD are treated as USD with a configurable basis (ADR-0003).
 Solana DEX venues (pair SOL/USDC, mints `So11111111111111111111111111111111111111112` 9 dp and
 `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` 6 dp):
 
-| venue id | source | notes |
-|---|---|---|
-| `raydium` | `https://api-v3.raydium.io/pools/info/ids?ids=<pool>` (keyless) | pool price + TVL; AMM v4 fee 0.25 %, CLMM tiers from `/main/clmm-config` |
-| `orca` | `https://api.orca.so/v2/solana/pools/<address>` (keyless, undocumented limit) | Whirlpool price + TVL; fee from `tickSpacing`/feeRate |
-| `meteora` | `https://dlmm-api.meteora.ag/pair/<address>` (keyless) | DLMM price, bin step, base fee |
-| `jupiter` | `GET https://api.jup.ag/swap/v1/quote` (optional `x-api-key`; keyless 0.5 req/s) with `onlyDirectRoutes=true` and a `dexes=` filter per venue; `GET /swap/v2/order` for the aggregator-best route | gives `outAmount` incl. LP fee and impact for the exact notional, both directions; polled slowly and staggered because of the rate limit |
+| venue id | discovery (slow, cached) | live price (every tick) | notes |
+|---|---|---|---|
+| `raydium` | `https://api-v3.raydium.io/pools/info/mint?mint1=&mint2=&poolType=standard` and `/pools/key/ids?ids=` (keyless; responses are 1–5 min stale, so used only for pool address, vault addresses, TVL and fee tier) | RPC `getMultipleAccounts` on the AMM v4 base/quote vaults → price = quoteVault / baseVault (decimals-adjusted) | AMM v4 fee 0.25 % |
+| `orca` | `https://api.orca.so/v2/solana/pools` (keyless, undocumented limit) for the SOL/USDC Whirlpool address, TVL and `feeRate` | RPC `getAccountInfo` on the Whirlpool account → `sqrtPrice` (u128 at the offset defined by the Whirlpool state layout in `orca-so/whirlpools`) → price = (sqrtPrice / 2^64)² · 10^(decA−decB) | fee from `feeRate` (hundredths of a bp) |
+| `meteora` | `https://dlmm.datapi.meteora.ag/pools` (30 req/s limit; `dlmm-api.meteora.ag/pair/all` is legacy) for the DLMM pool address, bin step, base fee | RPC `getAccountInfo` on the `LbPair` account → `activeId` and `binStep` → price = (1 + binStep/10 000)^activeId · 10^(decX−decY) | base fee from `base_factor × bin_step × 10 × 10^power` (1e9 precision) |
+| `jupiter` | `GET https://api.jup.ag/swap/v1/program-id-to-label` for DEX labels (`Raydium`, `Raydium CLMM`, `Orca Whirlpool`, `Meteora DLMM`, ...) | `GET /swap/v2/order` (aggregator-best, `priceImpact` in percentage points; `priceImpactPct` is deprecated) and, while it still works, the unmaintained `GET /swap/v1/quote?onlyDirectRoutes=true&dexes=<label>` for per-DEX impact-inclusive quotes; optional `x-api-key`; keyless 0.5 req/s, free key 1 req/s, so polled slowly and staggered | gives `outAmount` incl. LP fee and impact for the exact notional, both directions; overrides the constant-product estimate when fresh |
 
-Pool REST prices are mids; effective buy/sell prices are derived with the venue's LP fee and a constant-product
-impact estimate from TVL. Jupiter quotes, when fresh, override the estimate with the real `outAmount`.
-`lite-api.jup.ag` and `quote-api.jup.ag/v6` are deprecated and must not be used.
+Account layouts are decoded with fixed offsets verified against the official SDK sources (`raydium-io/raydium-sdk-V2`,
+`orca-so/whirlpools`, `MeteoraAg/dlmm-sdk`) and covered by fixture tests with recorded account data. Pool REST
+prices are only mids for discovery; effective buy/sell prices are derived with the venue's LP fee and a constant-
+product impact estimate from TVL, and Jupiter quotes override the estimate when fresh. `lite-api.jup.ag` and
+`quote-api.jup.ag/v6` are deprecated and must not be used. The public RPC (`api.mainnet-beta.solana.com`, also
+listed as `api.mainnet.solana.com`) allows 100 requests / 10 s per IP and 40 per method, which fits one batched
+`getMultipleAccounts` per tick; prod points `SOLANA_RPC_URL` at its own node.
 
 Ethereum DEX venues (pair ETH/USDC, WETH `0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2` 18 dp,
 USDC `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` 6 dp), all read-only `eth_call`s batched through Multicall3
@@ -93,8 +97,10 @@ USDC `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` 6 dp), all read-only `eth_call
 | `sushiswap-v2` | Router02 `0xd9e1cE17f2641f24aE83637ab66a2cca9C378B9F` | `getAmountsOut(amountIn, [WETH, USDC])`; thin liquidity, labelled as a demo venue |
 | `curve-tricrypto` | TricryptoUSDC `0x7F86Bf177Dd4F3494b841a37e810A34dD56c829B` | `get_dy(2, 0, wei)` / `get_dy(0, 2, usdc)`; coin order asserted at boot via `coins(i)` |
 
-Pool existence is checked once at boot via the V3 factory `0x1F98431c8aD98523631AE4a59f267346ea31F984.getPool`.
-Uniswap V4 is deliberately out of scope for v1 (two competing quoter deployments, PoolKey construction); documented as a follow-up.
+Pool existence is checked once at boot via the V3 factory `0x1F98431c8aD98523631AE4a59f267346ea31F984.getPool`, and
+enabled fee tiers are read from `feeAmountTickSpacing(fee)` rather than hard-coded (the v3 SDK now lists 7 tiers; mainnet has
+100/500/3000/10000 enabled). Uniswap V4 is deliberately out of scope for v1; when added, the canonical quoter is
+`V4Quoter 0x99bd42B2B22e531f283b7F8a86dFf631EB16A9D1` (the msgSender-capable deployment the Uniswap SDK switched to in Oct 2026).
 
 ### 3.3 Fees
 * **Solana network fee** = `signatures × 5 000 lamports` + `ceil(cuLimit × cuPriceMicroLamports / 1e6)` lamports
@@ -134,6 +140,10 @@ UI can show the full breakdown. DEX→DEX on one chain is *atomic* (one transact
   4. Atomic (DEX→DEX): if the re-priced net ≤ 0 the transaction *reverts*: only the network fee is lost.
      Inventory (DEX↔CEX): both legs fill at the re-priced levels, win or lose.
   5. Independent fill-failure probability per chain (competition from other searchers) → revert cost only.
+     Defaults are anchored to published measurements: a 2026 Binance/Uniswap simulation study assumes DEX-leg win
+     probabilities of only 0.20–0.50 for non-integrated searchers, and an ISSTA 2025 study measured a 58 % failure
+     rate for bot transactions on Solana. Contested opportunities (large gross spread) are also where integrated
+     searchers win, so the fill probability decreases with spread size.
 * Records `PaperTrade { id, chain, buyVenue, sellVenue, notionalUsd, expectedNetUsd, realizedNetUsd,
   status: 'filled' | 'reverted' | 'failed', latencyMs, gate: { lrPredBps, patternIds } }`.
 * Metrics: trades, win rate, realised PnL, average net bps, max drawdown, equity curve, per-pair stats.
@@ -186,9 +196,10 @@ interface FeedAdapter {
     (`terminate()` when silent), resubscribe on reconnect, parse into `VenueQuote` (buy at ask, sell at bid, taker fee).
   * Taker fee defaults (bps, base tier, as of Oct 2026): Binance 10, Coinbase (US) 90, Kraken 80. These make most
     DEX↔CEX spreads unprofitable at the base tier, which is realistic and is shown in the breakeven column.
-* **Solana DEX adapters**: Raydium / Orca / Meteora pool REST prices (keyless, polled every few seconds) plus a
-  Jupiter quote poller (both directions, per-DEX filter, staggered under the 0.5–1 req/s budget);
-  `@solana/kit` `rpc.getRecentPrioritizationFees().send()` feeds the fee model.
+* **Solana DEX adapters**: pool discovery via the Raydium / Orca / Meteora REST APIs (cached, refreshed every few
+  minutes), live prices from on-chain account reads through `@solana/kit` (`getMultipleAccounts` on vaults, Whirlpool
+  and LbPair accounts, one batched RPC call per tick), a Jupiter quote poller (both directions, staggered under the
+  0.5–1 req/s budget), and `rpc.getRecentPrioritizationFees().send()` for the fee model.
 * **Ethereum DEX adapter**: viem `simulateContract`/`readContract` (batched via Multicall3) to Uniswap V3 QuoterV2
   for the 500 and 3000 tiers, Sushiswap V2 `getAmountsOut`, Curve TricryptoUSDC `get_dy`; one poll per 12 s block
   plus `getFeeHistory` for the gas model. RPC transport is viem `fallback([publicnode, drpc, 1rpc])` or `ETH_RPC_URL`.
