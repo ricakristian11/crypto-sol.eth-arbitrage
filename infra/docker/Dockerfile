@@ -31,6 +31,9 @@ ENV NODE_ENV=production PORT=8787 HOST=0.0.0.0 WEB_DIST=/app/public
 RUN groupadd -r app && useradd -r -g app app
 WORKDIR /app
 COPY --from=build --chown=app:app /out/api /app
+# writable location for optional JSONL history (HISTORY_DIR=/app/data); root fs is read-only in ECS
+RUN mkdir -p /app/data && chown app:app /app/data
+VOLUME ["/app/data"]
 USER app
 EXPOSE 8787
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
