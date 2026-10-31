@@ -62,6 +62,22 @@ scripts         backtest / validation report, fixture recorder
 `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-1`, ...) and run the miner; prod never loads the LLM
 package and runs the ridge-regression gate only. See [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md).
 
+## Key tradeoffs (full table in [docs/ARCHITECTURE.md §11](docs/ARCHITECTURE.md#11-design-tradeoffs))
+1. **TypeScript everywhere, not a C++/Rust hot path**: one toolchain and shared types beat raw latency for a
+   paper-trading portfolio piece; the README says where a native path would go.
+2. **Paper-only with no signer**: zero fund risk and a safety story you can grep for, at the price of PnL being
+   a model. Realism comes from modelled latency, reverts and fill failure, with the win-rate band published.
+3. **LLM proposes rules in a closed DSL, a deterministic backtest decides**: hallucination-proof and auditable,
+   but the pattern space is bounded by the feature list.
+4. **Closed-form ridge regression in prod**: explainable and deterministic, blind to non-linear regimes.
+5. **Both chains always run; switching is a view**: instant and isolated, twice the resources.
+6. **Deterministic simulator as a first-class feed**: reproducible tests without network access, with a
+   sim-to-real gap that is badged everywhere and narrowed by replay and recorded fixtures.
+7. **In-memory state, one API task in prod**: simple to run and review, no horizontal scaling.
+8. **Self-hosted nodes for prod (Node Runners), hosted RPC for dev/beta**: latency control versus
+   $570–3,300/month; AMB is retiring so this is the AWS path that remains.
+9. **`bigint` amounts and zod at every boundary**: exactness and runtime safety versus ergonomics and CPU.
+
 ## Relation to the original project
 The 2021 version paired a C++ equities engine (microsecond-level execution, linear-regression signals) with
 on-chain arbitrage scripts for Solana and Ethereum running against self-hosted nodes on a VPS. This rebuild

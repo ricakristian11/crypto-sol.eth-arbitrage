@@ -109,7 +109,7 @@ running your own nodes for an arbitrage bot.
 
 | | dev/beta | prod |
 |---|---|---|
-| Compute | 1 Fargate task, 1 vCPU / 2 GB (ARM), Fargate Spot allowed ≈ $36/mo | 2+ Fargate tasks, 2 vCPU / 4 GB, autoscaling on CPU |
+| Compute | 1 Fargate task, 1 vCPU / 2 GB (ARM), Fargate Spot allowed ≈ $36/mo | 1 Fargate task, 2 vCPU / 4 GB, `desiredCount: 1` with fast replacement (paper state and history are in-memory per task, so replicas would diverge; see ARCHITECTURE §11 row 11) |
 | Env | `APP_ENV=dev` or `beta`, `GATE_MODE=lr-or-rules`, `LLM_PROVIDER=anthropic`, `LLM_MODEL` switchable via SSM parameter | `APP_ENV=prod`, `GATE_MODE=lr`; **no LLM secret or variables at all** |
 | Secrets | `ANTHROPIC_API_KEY`, RPC URLs/keys in Secrets Manager (customer-managed KMS key) | RPC URLs in Secrets Manager |
 | Feeds | `FEEDS=live`, `FEEDS_FALLBACK=simulated` (badged) | `FEEDS=live`, `FEEDS_FALLBACK=none` |
@@ -143,6 +143,6 @@ reads. Traffic shaping on the Solana node is mandatory unless you budget for 100
 | Setup | Monthly |
 |---|---|
 | dev/beta on free RPC tiers, 1 Fargate task | ≈ $40 + Anthropic usage (budget-capped by `LLM_DAILY_BUDGET_USD`) |
-| prod on hosted RPC (Helius Developer + Alchemy PAYG), 2 tasks | ≈ $150–250 |
+| prod on hosted RPC (Helius Developer + Alchemy PAYG), 1 task | ≈ $120–200 |
 | prod with own Ethereum full node | + ≈ $570 |
 | prod with own Solana RPC node | + ≈ $2,000 (ARM) to $3,300 (x86) |
