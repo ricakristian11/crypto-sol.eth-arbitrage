@@ -12,8 +12,8 @@
   "scripts": {
     "build": "pnpm -r --filter './packages/**' --filter './apps/**' run build",
     "typecheck": "pnpm -r --parallel run typecheck",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
+    "lint": "NODE_OPTIONS=--max-old-space-size=4096 eslint .",
+    "lint:fix": "NODE_OPTIONS=--max-old-space-size=4096 eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
