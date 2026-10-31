@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "types": ["node"], "rootDir": "../..", "experimentalDecorators": true },
+  "include": ["bin", "lib", "test", "vitest.config.ts"]
+}

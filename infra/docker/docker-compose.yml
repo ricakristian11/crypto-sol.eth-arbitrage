@@ -1,0 +1,21 @@
+# Local run with simulated feeds and the mock LLM provider (no keys needed):
+#   docker compose -f infra/docker/docker-compose.yml up --build
+# For live feeds + Claude, create a .env from .env.dev.example and uncomment env_file.
+services:
+  arb:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile
+    image: arb:local
+    ports:
+      - "8787:8787"
+    environment:
+      APP_ENV: dev
+      FEEDS: simulated
+      SIM_SEED: "42"
+      LLM_PROVIDER: mock
+      LOG_LEVEL: info
+      ACTIVE_CHAIN: solana
+    # env_file:
+    #   - ../../.env
+    restart: unless-stopped
