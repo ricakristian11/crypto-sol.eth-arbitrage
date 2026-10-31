@@ -1,0 +1,235 @@
+/**
+ * Side-effecting actions: REST calls that feed results (or errors) into the store. Components call
+ * these with `void action(...)`; nothing here throws.
+ */
+import type { Chain, PaperSettingsPatchWire } from '@arb/core/wire';
+import * as api from './api.js';
+import type { ApiResult } from './api.js';
+import type { Pending, Store } from './store.js';
+
+function surface<T>(store: Store, source: string, result: ApiResult<T>): T | null {
+  if (result.ok) return result.data;
+  store.dispatch({ type: 'error', source, message: result.error.message });
+  return null;
+}
+
+async function withPending(
+  store: Store,
+  key: Exclude<keyof Pending, 'patternIds'>,
+  fn: () => Promise<void>,
+): Promise<void> {
+  store.dispatch({ type: 'pending', key, value: true });
+  try {
+    await fn();
+  } finally {
+    store.dispatch({ type: 'pending', key, value: false });
+  }
+}
+
+/** Reload everything the view of one chain shows via REST (also used while the socket is down). */
+export async function refreshChain(store: Store, chain: Chain): Promise<void> {
+  const llmEnabled = store.getState().config?.llm.enabled ?? true;
+  const [prices, opportunities, paperState, trades, signals, patterns] = await Promise.all([
+    api.getPrices(chain),
+    api.getOpportunities(chain),
+    api.getPaperState(chain),
+    api.getPaperTrades(chain),
+    api.getSignals(chain),
+    llmEnabled ? api.getPatterns(chain) : Promise.resolve(null),
+  ]);
+  const ts = Date.now();
+  const quotes = surface(store, 'GET /api/prices', prices);
+  if (quotes !== null) {
+    store.dispatch({ type: 'envelope', envelope: { type: 'quotes', chain, ts, payload: quotes } });
+  }
+  const opps = surface(store, 'GET /api/opportunities', opportunities);
+  if (opps !== null) {
+    store.dispatch({
+      type: 'envelope',
+      envelope: { type: 'opportunities', chain, ts, payload: opps },
+    });
+  }
+  const paper = surface(store, 'GET /api/paper/state', paperState);
+  if (paper !== null) {
+    store.dispatch({ type: 'envelope', envelope: { type: 'paper_state', chain, ts, payload: paper } });
+  }
+  const tradeList = surface(store, 'GET /api/paper/trades', trades);
+  if (tradeList !== null) store.dispatch({ type: 'trades', chain, trades: tradeList });
+  const sig = surface(store, 'GET /api/signals', signals);
+  if (sig !== null) {
+    store.dispatch({ type: 'envelope', envelope: { type: 'signals', chain, ts, payload: sig } });
+  }
+  if (patterns !== null) {
+    const list = surface(store, 'GET /api/patterns', patterns);
+    if (list !== null) {
+      store.dispatch({ type: 'envelope', envelope: { type: 'patterns', chain, ts, payload: list } });
+    }
+  }
+}
+
+export async function refreshHealth(store: Store): Promise<void> {
+  const health = surface(store, 'GET /api/health', await api.getHealth());
+  if (health !== null) store.dispatch({ type: 'health', health });
+}
+
+export async function refreshModels(store: Store): Promise<void> {
+  const models = surface(store, 'GET /api/models', await api.getModels());
+  if (models !== null) store.dispatch({ type: 'models', models });
+}
+
+/** Initial load: config (selects the active chain), health, models (dev/beta), then the chain view. */
+export async function bootstrap(store: Store): Promise<void> {
+  const [configRes, healthRes] = await Promise.all([api.getConfig(), api.getHealth()]);
+  const config = surface(store, 'GET /api/config', configRes);
+  if (config !== null) {
+    store.dispatch({ type: 'config', config });
+    store.dispatch({ type: 'select_chain', chain: config.activeChain });
+  }
+  const health = surface(store, 'GET /api/health', healthRes);
+  if (health !== null) store.dispatch({ type: 'health', health });
+  if (config?.llm.enabled === true) await refreshModels(store);
+  await refreshChain(store, store.getState().chain);
+}
+
+export interface ChainSink {
+  setChain(chain: Chain): void;
+}
+
+/** Switch the view immediately, tell the API (`PUT /api/chain`) and the socket, then refresh. */
+export async function switchChain(store: Store, chain: Chain, socket?: ChainSink): Promise<void> {
+  if (store.getState().chain === chain) return;
+  store.dispatch({ type: 'select_chain', chain });
+  socket?.setChain(chain);
+  await withPending(store, 'chain', async () => {
+    const result = await api.putChain(chain);
+    if (!result.ok) {
+      store.dispatch({ type: 'error', source: 'PUT /api/chain', message: result.error.message });
+    }
+    await refreshChain(store, chain);
+  });
+}
+
+export async function selectModel(store: Store, model: string): Promise<void> {
+  await withPending(store, 'model', async () => {
+    const result = await api.putSelectedModel(model);
+    if (!result.ok) {
+      store.dispatch({
+        type: 'error',
+        source: 'PUT /api/models/selected',
+        message: result.error.message,
+      });
+      return;
+    }
+    const [config, models] = await Promise.all([api.getConfig(), api.getModels()]);
+    const cfg = surface(store, 'GET /api/config', config);
+    if (cfg !== null) store.dispatch({ type: 'config', config: cfg });
+    const m = surface(store, 'GET /api/models', models);
+    if (m !== null) store.dispatch({ type: 'models', models: m });
+  });
+}
+
+export async function savePaperSettings(
+  store: Store,
+  chain: Chain,
+  patch: PaperSettingsPatchWire,
+): Promise<void> {
+  await withPending(store, 'settings', async () => {
+    const result = await api.putPaperSettings(chain, patch);
+    if (!result.ok) {
+      store.dispatch({
+        type: 'error',
+        source: 'PUT /api/paper/settings',
+        message: result.error.message,
+      });
+      return;
+    }
+    const paper = surface(store, 'GET /api/paper/state', await api.getPaperState(chain));
+    if (paper !== null) {
+      store.dispatch({
+        type: 'envelope',
+        envelope: { type: 'paper_state', chain, ts: Date.now(), payload: paper },
+      });
+    }
+  });
+}
+
+export async function resetPaper(store: Store, chain: Chain): Promise<void> {
+  await withPending(store, 'reset', async () => {
+    const result = await api.postPaperReset(chain);
+    if (!result.ok) {
+      store.dispatch({ type: 'error', source: 'POST /api/paper/reset', message: result.error.message });
+      return;
+    }
+    await refreshChain(store, chain);
+  });
+}
+
+export async function mine(store: Store, chain: Chain, model?: string): Promise<void> {
+  await withPending(store, 'mining', async () => {
+    const result = await api.postMine(chain, model);
+    const ts = Date.now();
+    if (!result.ok) {
+      store.dispatch({ type: 'error', source: 'POST /api/patterns/mine', message: result.error.message });
+      store.dispatch({
+        type: 'mine_result',
+        run: {
+          ts,
+          model: model ?? null,
+          refusal: null,
+          trialsEvaluated: null,
+          usage: null,
+          patternCount: 0,
+          error: result.error.message,
+        },
+      });
+      return;
+    }
+    const r = result.data;
+    store.dispatch({
+      type: 'mine_result',
+      run: {
+        ts,
+        model: r.model ?? model ?? null,
+        refusal: r.refusal,
+        trialsEvaluated: r.trialsEvaluated,
+        usage: r.usage,
+        patternCount: r.patterns.length,
+        error: null,
+      },
+    });
+    const list = surface(store, 'GET /api/patterns', await api.getPatterns(chain));
+    const payload = list ?? (r.patterns.length > 0 ? r.patterns : null);
+    if (payload !== null) {
+      store.dispatch({ type: 'envelope', envelope: { type: 'patterns', chain, ts, payload } });
+    }
+  });
+}
+
+export async function setPatternActive(
+  store: Store,
+  chain: Chain,
+  id: string,
+  active: boolean,
+): Promise<void> {
+  store.dispatch({ type: 'pending_pattern', id, value: true });
+  try {
+    const result = await api.putPattern(chain, id, active);
+    if (!result.ok) {
+      store.dispatch({
+        type: 'error',
+        source: `PUT /api/patterns/${id}`,
+        message: result.error.message,
+      });
+      return;
+    }
+    const list = surface(store, 'GET /api/patterns', await api.getPatterns(chain));
+    if (list !== null) {
+      store.dispatch({
+        type: 'envelope',
+        envelope: { type: 'patterns', chain, ts: Date.now(), payload: list },
+      });
+    }
+  } finally {
+    store.dispatch({ type: 'pending_pattern', id, value: false });
+  }
+}
