@@ -31,15 +31,21 @@ export interface FetchJsonOptions {
  * SECURITY.md §3.1: outbound REST calls go to `https:` URLs whose host is in the caller's allow-list.
  * Userinfo in the URL is rejected (provider keys belong in headers, not URLs that end up in logs).
  */
-export function assertAllowedUrl(url: string, allowedHosts: readonly string[]): URL {
+export function assertAllowedUrl(
+  url: string,
+  allowedHosts: readonly string[],
+  protocols: readonly string[] = ['https:'],
+): URL {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     throw new FeedUrlError(`invalid URL '${url}'`);
   }
-  if (parsed.protocol !== 'https:') {
-    throw new FeedUrlError(`only https URLs are allowed, got '${parsed.protocol}'`);
+  if (!protocols.includes(parsed.protocol)) {
+    throw new FeedUrlError(
+      `only ${protocols.join('/')} URLs are allowed, got '${parsed.protocol}'`,
+    );
   }
   if (parsed.username !== '' || parsed.password !== '') {
     throw new FeedUrlError('URL must not contain credentials');

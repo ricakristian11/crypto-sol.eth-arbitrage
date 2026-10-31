@@ -1,0 +1,56 @@
+[
+  {
+    "channel": "status",
+    "type": "update",
+    "data": [{ "api_version": "v2", "connection_id": 1234567890123456789, "system": "online", "version": "2.0.0" }]
+  },
+  {
+    "method": "subscribe",
+    "result": { "channel": "ticker", "event_trigger": "bbo", "snapshot": true, "symbol": "SOL/USD" },
+    "success": true,
+    "time_in": "2026-10-30T14:21:06.512345Z",
+    "time_out": "2026-10-30T14:21:06.513456Z"
+  },
+  {
+    "channel": "ticker",
+    "type": "snapshot",
+    "data": [
+      {
+        "symbol": "SOL/USD",
+        "bid": 151.18,
+        "bid_qty": 120.5,
+        "ask": 151.22,
+        "ask_qty": 80.25,
+        "last": 151.2,
+        "volume": 123456.78,
+        "vwap": 150.9,
+        "low": 148.1,
+        "high": 153.0,
+        "change": 1.85,
+        "change_pct": 1.24
+      }
+    ]
+  },
+  {
+    "channel": "ticker",
+    "type": "update",
+    "data": [
+      {
+        "symbol": "ETH/USD",
+        "bid": 3011.5,
+        "bid_qty": 4.1,
+        "ask": 3012.6,
+        "ask_qty": 2.7,
+        "last": 3012.0,
+        "volume": 9876.54,
+        "vwap": 3005.1,
+        "low": 2980.0,
+        "high": 3050.0,
+        "change": 22.5,
+        "change_pct": 0.75
+      }
+    ]
+  },
+  { "channel": "heartbeat" },
+  { "method": "pong", "time_in": "2026-10-30T14:21:36.000000Z", "time_out": "2026-10-30T14:21:36.000100Z" }
+]

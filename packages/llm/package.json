@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "LLM pattern miner: Claude structured outputs over a closed rule DSL, model allow-list, cost meter, mock provider.",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",

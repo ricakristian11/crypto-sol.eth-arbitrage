@@ -1,0 +1,388 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
+import { PatternRuleSchema, type Expr } from '@arb/core';
+import { describe, expect, it } from 'vitest';
+import { fakeClient, output, pattern, reply } from '../__fixtures__/anthropic.js';
+import { fixtureDigest } from '../__fixtures__/digest.js';
+import { createCostMeter } from '../cost.js';
+import {
+  BudgetExceededError,
+  InvalidOutputError,
+  ProviderError,
+  TruncatedOutputError,
+} from '../errors.js';
+import { getModel } from '../models.js';
+import { buildSystemPrompt, buildUserMessage } from '../prompt.js';
+import { LlmOutputSchema } from '../schema.js';
+import type { Logger } from '../types.js';
+import {
+  MAX_OUTPUT_TOKENS,
+  SERVER_FALLBACK_BETA,
+  createAnthropicProvider,
+  createOutputFormat,
+  mapSdkError,
+  redactSecrets,
+  type AnthropicParseClient,
+} from './anthropic.js';
+
+const digest = fixtureDigest();
+const opus = getModel('claude-opus-5-5');
+const haiku = getModel('claude-haiku-5-5');
+
+function setup(
+  client: AnthropicParseClient,
+  budget = 5,
+): { provider: ReturnType<typeof createAnthropicProvider>; logs: object[] } {
+  const logs: object[] = [];
+  const logger: Logger = {
+    debug: () => undefined,
+    info: (obj) => logs.push(obj),
+    warn: (obj) => logs.push(obj),
+    error: (obj) => logs.push(obj),
+  };
+  const costMeter = createCostMeter({
+    dailyBudgetUsd: budget,
+    clock: () => Date.UTC(2026, 9, 31, 12),
+  });
+  return { provider: createAnthropicProvider({ client, costMeter, logger }), logs };
+}
+
+describe('createAnthropicProvider request shape', () => {
+  it('sends the exact params for Opus: cached system prompt, digest message, format, effort, fallbacks', async () => {
+    const fake = fakeClient((params) => reply(params, { output: output([pattern()]) }));
+    const { provider } = setup(fake.client);
+    await provider.mine({ model: opus, digest, effort: 'high' });
+    expect(fake.calls).toHaveLength(1);
+    const call = fake.calls[0];
+    expect(call).toEqual({
+      model: 'claude-opus-5-5',
+      max_tokens: MAX_OUTPUT_TOKENS,
+      system: [{ type: 'text', text: buildSystemPrompt(), cache_control: { type: 'ephemeral' } }],
+      messages: [{ role: 'user', content: buildUserMessage(digest) }],
+      output_config: {
+        format: expect.objectContaining({
+          type: 'json_schema',
+          schema: zodOutputFormat(LlmOutputSchema).schema,
+        }) as unknown,
+        effort: 'high',
+      },
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+    });
+    expect(SERVER_FALLBACK_BETA).toBe('server-side-fallback-2026-07-01');
+    expect(call).not.toHaveProperty('thinking');
+    expect(typeof call?.output_config.format.parse).toBe('function');
+  });
+
+  it('omits betas and fallbacks for Haiku (no server-side fallback)', async () => {
+    const fake = fakeClient((params) => reply(params, { output: output([pattern()]) }));
+    const { provider } = setup(fake.client);
+    await provider.mine({ model: haiku, digest, effort: 'low' });
+    const call = fake.calls[0];
+    expect(call).toBeDefined();
+    expect(call).not.toHaveProperty('betas');
+    expect(call).not.toHaveProperty('fallbacks');
+    expect(call).not.toHaveProperty('thinking');
+    expect(call?.model).toBe('claude-haiku-5-5');
+    expect(call?.output_config.effort).toBe('low');
+    expect(Object.keys(call ?? {}).sort()).toEqual([
+      'max_tokens',
+      'messages',
+      'model',
+      'output_config',
+      'system',
+    ]);
+  });
+});
+
+describe('createAnthropicProvider outcomes', () => {
+  it('returns normalised rules, semantic rejections, usage with cache reads and the cost', async () => {
+    const nine: Expr = {
+      all: Array.from({ length: 9 }, (_, i) => ({ feature: 'spread_bps', op: '>', value: i })),
+    };
+    const fake = fakeClient((params) =>
+      reply(params, {
+        output: output(
+          [
+            pattern(),
+            pattern({ when: nine }),
+            pattern({ name: 'Orca to Jupiter', buyVenue: 'orca', sellVenue: 'jupiter' }),
+          ],
+          'looked at three pairs',
+        ),
+        usage: {
+          input_tokens: 500,
+          output_tokens: 1200,
+          cache_read_input_tokens: 2000,
+          cache_creation_input_tokens: 0,
+        },
+      }),
+    );
+    const { provider, logs } = setup(fake.client);
+    const result = await provider.mine({ model: opus, digest, effort: 'high' });
+    expect(result.rules).toHaveLength(2);
+    expect(result.rules.map((r) => r.name)).toEqual([
+      'Raydium to Orca wide spread',
+      'Orca to Jupiter',
+    ]);
+    for (const rule of result.rules) expect(PatternRuleSchema.safeParse(rule).success).toBe(true);
+    expect(result.rejected).toEqual([{ index: 1, reason: expect.stringMatching(/9 conditions/) }]);
+    expect(result.model).toBe('claude-opus-5-5');
+    expect(result.usage).toEqual({
+      inputTokens: 500,
+      outputTokens: 1200,
+      cacheReadInputTokens: 2000,
+      cacheCreationInputTokens: 0,
+    });
+    // 500*4 + 1200*20 + 2000*0.2 = 2000 + 24000 + 400 = 26400 micro-USD
+    expect(result.costUsd).toBeCloseTo(0.0264, 10);
+    expect(result.notes).toBe('looked at three pairs');
+    expect(result.servedByFallback).toBe(false);
+    expect(result.refused).toBeNull();
+    expect(logs).toEqual([]);
+  });
+
+  it('flags a fallback-served response and prices it at the serving model when known', async () => {
+    const fake = fakeClient((params) =>
+      reply(params, {
+        output: output([pattern()]),
+        model: 'claude-sonnet-5-5',
+        servedByFallback: true,
+        usage: { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 0 },
+      }),
+    );
+    const { provider } = setup(fake.client);
+    const result = await provider.mine({ model: opus, digest, effort: 'medium' });
+    expect(result.servedByFallback).toBe(true);
+    expect(result.model).toBe('claude-sonnet-5-5');
+    // sonnet 5.5: 1000*2 + 100*10 = 3000 micro-USD
+    expect(result.costUsd).toBeCloseTo(0.003, 10);
+  });
+
+  it('surfaces a refusal with its category instead of throwing, and still meters the cost', async () => {
+    const fake = fakeClient((params) =>
+      reply(params, {
+        text: '{"patterns": [',
+        stopReason: 'refusal',
+        category: 'frontier_llm',
+        explanation: 'declined',
+      }),
+    );
+    const { provider, logs } = setup(fake.client);
+    const result = await provider.mine({ model: opus, digest, effort: 'high' });
+    expect(result.refused).toEqual({ category: 'frontier_llm', explanation: 'declined' });
+    expect(result.rules).toEqual([]);
+    expect(result.rejected).toEqual([]);
+    expect(result.notes).toBe('');
+    expect(result.costUsd).toBeGreaterThan(0);
+    expect(logs).toEqual([{ model: 'claude-opus-5-5', category: 'frontier_llm' }]);
+    const noDetails = fakeClient((params) => ({
+      ...reply(params, { stopReason: 'refusal' }),
+      stop_details: null,
+    }));
+    const second = await setup(noDetails.client).provider.mine({
+      model: haiku,
+      digest,
+      effort: 'high',
+    });
+    expect(second.refused).toEqual({ category: null, explanation: null });
+  });
+
+  it('throws TruncatedOutputError on max_tokens even though the JSON is cut off', async () => {
+    const fake = fakeClient((params) =>
+      reply(params, {
+        text: JSON.stringify(output([pattern()])).slice(0, 80),
+        stopReason: 'max_tokens',
+        usage: { output_tokens: MAX_OUTPUT_TOKENS },
+      }),
+    );
+    const { provider } = setup(fake.client);
+    const error = await provider
+      .mine({ model: opus, digest, effort: 'high' })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TruncatedOutputError);
+    const truncated = error as TruncatedOutputError;
+    expect(truncated.outputTokens).toBe(MAX_OUTPUT_TOKENS);
+    expect(truncated.maxTokens).toBe(MAX_OUTPUT_TOKENS);
+    expect(truncated.costUsd).toBeGreaterThan(0);
+  });
+
+  it('throws InvalidOutputError when nothing parses (schema-invalid JSON, unknown feature, no text)', async () => {
+    const invalidFeature = fakeClient((params) =>
+      reply(params, {
+        text: JSON.stringify(
+          output([pattern({ when: { feature: 'rsi_14', op: '>', value: 1 } as unknown as Expr })]),
+        ),
+      }),
+    );
+    const err1 = await setup(invalidFeature.client)
+      .provider.mine({ model: opus, digest, effort: 'high' })
+      .catch((e: unknown) => e);
+    expect(err1).toBeInstanceOf(InvalidOutputError);
+    expect((err1 as InvalidOutputError).message).toMatch(/output schema/);
+    expect((err1 as InvalidOutputError).costUsd).toBeGreaterThan(0);
+
+    const notJson = fakeClient((params) => reply(params, { text: 'Sorry, I cannot help.' }));
+    const err2 = await setup(notJson.client)
+      .provider.mine({ model: opus, digest, effort: 'high' })
+      .catch((e: unknown) => e);
+    expect(err2).toBeInstanceOf(InvalidOutputError);
+
+    const noText = fakeClient((params) => reply(params, {}));
+    const err3 = await setup(noText.client)
+      .provider.mine({ model: opus, digest, effort: 'high' })
+      .catch((e: unknown) => e);
+    expect(err3).toBeInstanceOf(InvalidOutputError);
+    expect((err3 as InvalidOutputError).detail).toMatch(/no parseable text block/);
+  });
+
+  it('refuses to call the API once the daily budget is spent or the projection exceeds it', async () => {
+    const fake = fakeClient((params) =>
+      reply(params, {
+        output: output([pattern()]),
+        usage: { input_tokens: 10_000, output_tokens: 10_000 },
+      }),
+    );
+    // projection for opus: ~16000 output tokens * $20/MTok = $0.32 plus the prompt
+    const { provider } = setup(fake.client, 0.5);
+    const first = await provider.mine({ model: opus, digest, effort: 'high' });
+    expect(first.costUsd).toBeCloseTo(0.24, 10);
+    const error = await provider
+      .mine({ model: opus, digest, effort: 'high' })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BudgetExceededError);
+    expect(fake.calls).toHaveLength(1);
+    const tiny = setup(fake.client, 0.001);
+    await expect(tiny.provider.mine({ model: haiku, digest, effort: 'low' })).rejects.toThrow(
+      BudgetExceededError,
+    );
+    expect(fake.calls).toHaveLength(1);
+  });
+});
+
+describe('SDK error mapping', () => {
+  const headers = new Headers({
+    'x-api-key': 'sk-ant-api03-secretsecretsecret',
+    'request-id': 'req_1',
+  });
+  const body = (type: string, message: string): object => ({
+    type: 'error',
+    error: { type, message },
+  });
+
+  it('maps typed SDK errors most-specific-first without leaking headers or keys', async () => {
+    const cases: [unknown, string, number | undefined, boolean][] = [
+      [
+        new Anthropic.AuthenticationError(
+          401,
+          body('authentication_error', 'invalid x-api-key'),
+          undefined,
+          headers,
+        ),
+        'authentication',
+        401,
+        false,
+      ],
+      [
+        new Anthropic.RateLimitError(
+          429,
+          body('rate_limit_error', 'slow down'),
+          undefined,
+          headers,
+        ),
+        'rate_limit',
+        429,
+        true,
+      ],
+      [
+        new Anthropic.BadRequestError(
+          400,
+          body('invalid_request_error', 'bad'),
+          undefined,
+          headers,
+        ),
+        'bad_request',
+        400,
+        false,
+      ],
+      [new Anthropic.APIConnectionError({ message: 'ECONNRESET' }), 'connection', undefined, true],
+      [new Anthropic.APIConnectionTimeoutError(), 'connection', undefined, true],
+      [
+        new Anthropic.InternalServerError(
+          529,
+          body('overloaded_error', 'overloaded'),
+          undefined,
+          headers,
+        ),
+        'api',
+        529,
+        true,
+      ],
+      [
+        new Anthropic.PermissionDeniedError(
+          403,
+          body('permission_error', 'nope'),
+          undefined,
+          headers,
+        ),
+        'api',
+        403,
+        false,
+      ],
+      [
+        new Anthropic.AnthropicError('client misconfigured sk-ant-api03-secretsecretsecret'),
+        'sdk',
+        undefined,
+        false,
+      ],
+      [new TypeError('boom'), 'sdk', undefined, false],
+      ['string thrown', 'sdk', undefined, false],
+    ];
+    for (const [input, kind, status, retryable] of cases) {
+      const mapped = mapSdkError(input);
+      expect(mapped).toBeInstanceOf(ProviderError);
+      const err = mapped as ProviderError;
+      expect(err.kind).toBe(kind);
+      expect(err.status).toBe(status);
+      expect(err.retryable).toBe(retryable);
+      expect(err.message).not.toContain('secret');
+      expect(err.message).not.toContain('x-api-key');
+      expect(JSON.stringify(err)).not.toContain('secret');
+    }
+    const auth = mapSdkError(cases[0]?.[0]) as ProviderError;
+    expect(auth.message).toBe(
+      'Anthropic authentication (status 401): authentication_error: invalid x-api-key',
+    );
+    expect(auth.apiErrorType).toBe('authentication_error');
+    expect(redactSecrets('key sk-ant-api03-abcdef done')).toBe('key [redacted] done');
+    const own = new TruncatedOutputError(1, 1, 0);
+    expect(mapSdkError(own)).toBe(own);
+
+    const failing = fakeClient(() => {
+      throw new Anthropic.RateLimitError(
+        429,
+        body('rate_limit_error', 'slow down'),
+        undefined,
+        headers,
+      );
+    });
+    const { provider, logs } = setup(failing.client);
+    await expect(provider.mine({ model: opus, digest, effort: 'high' })).rejects.toThrow(
+      ProviderError,
+    );
+    expect(logs).toEqual([
+      { kind: 'rate_limit', status: 429, type: 'rate_limit_error', requestId: 'req_1' },
+    ]);
+  });
+});
+
+describe('createOutputFormat', () => {
+  it('parses valid output and returns null (remembering why) for invalid output', () => {
+    const format = createOutputFormat();
+    expect(format.parse(JSON.stringify(output([pattern()])))).toEqual(output([pattern()]));
+    expect(format.lastError()).toBeNull();
+    expect(format.parse('{"patterns": [')).toBeNull();
+    expect(format.lastError()).toMatch(/Failed to parse structured output/);
+    expect(format.schema).toEqual(zodOutputFormat(LlmOutputSchema).schema);
+  });
+});
