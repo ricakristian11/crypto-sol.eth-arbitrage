@@ -134,6 +134,9 @@ log group, Secrets Manager references, and per-environment env vars derived from
 `cdk synth` is part of `pnpm test` (`infra/cdk/test/synth.test.ts`) so the stacks cannot drift from the code.
 
 ## 3. Latency notes (why "local nodes")
+Jupiter's API gateway runs on AWS in us-east-1, us-west-2, eu-central-1, ap-southeast-1, ap-northeast-1 and
+sa-east-1; deploying in one of those regions (us-east-1 is the default here) keeps quote latency low.
+
 The original 2021 project ran nodes on a VPS to cut RPC round-trips. On AWS the equivalent is: nodes and app in
 the same VPC and AZ (sub-millisecond network), app reads `getRecentPrioritizationFees` / `eth_feeHistory`
 from its own node, and DEX quotes come from the aggregator APIs with the node as the fallback for on-chain

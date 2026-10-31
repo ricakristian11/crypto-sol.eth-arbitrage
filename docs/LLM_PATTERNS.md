@@ -26,6 +26,17 @@ mining requests in prod with 403.
 | `claude-opus-5`, `claude-sonnet-5` | previous generation | kept for comparison |
 Pricing for the cost meter is in `packages/llm/src/models.ts` (keep in sync with the Anthropic pricing page).
 
+## Honest evaluation (why the bar is high)
+A 2026 study of LLM-driven strategy discovery (Gençay, arXiv 2608.27734) found that under leakage-safe,
+search-aware evaluation *none* of the LLM-proposed strategies survived, while a planted look-ahead oracle
+"survived" with an absurd Sharpe, i.e. leakage safety has to be structural. This project therefore:
+* computes features and realised outcomes with no look-ahead by construction (tests enforce it);
+* scores every candidate out-of-sample on data the model never saw in its digest window;
+* counts every candidate ever evaluated (`trialsEvaluated`) and shows it next to the survivors, so a lucky
+  rule among many is not mistaken for an edge;
+* keeps the regression model as the baseline the rules must beat on the same scorer.
+Expect most mined rules to be rejected. That is the system working.
+
 ## Guardrails
 * The LLM never calls tools and never executes; it only returns rules.
 * Feature names are a closed enum; unknown names fail validation.
