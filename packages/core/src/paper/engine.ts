@@ -8,6 +8,7 @@ import type {
   EquityPoint,
   GateDecision,
   Opportunity,
+  PairStats,
   PaperMetrics,
   PaperSettings,
   PaperState,
@@ -16,7 +17,7 @@ import type {
   VenueBalance,
 } from '../types.js';
 import { pairKey as makePairKey, venuesForChain, type Venue } from '../venues.js';
-import type { PaperConfig } from './config.js';
+import { fillFailureProbFor, type PaperConfig } from './config.js';
 
 export interface PendingExecution {
   id: string;
@@ -83,8 +84,14 @@ export class PaperEngine {
     return this.config.chains[this.chain].latencyMs;
   }
 
+  /** Base (uncontested) fill-failure probability of this chain. */
   get fillFailureProb(): number {
     return this.config.chains[this.chain].fillFailureProb;
+  }
+
+  /** Fill-failure probability for an opportunity: grows with the expected net (ARCHITECTURE §3.5). */
+  fillFailureProbFor(expectedNetBps: number): number {
+    return fillFailureProbFor(this.config.chains[this.chain], expectedNetBps);
   }
 
   isSeeded(): boolean {
@@ -197,7 +204,7 @@ export class PaperEngine {
       }
       const repriced = outcome.repriced;
       const networkFees = repriced.fees.buyNetworkFeeUsd + repriced.fees.sellNetworkFeeUsd;
-      const failed = this.rng.chance(this.fillFailureProb);
+      const failed = this.rng.chance(this.fillFailureProbFor(p.opp.netBps));
       let status: TradeStatus;
       let realized: number;
       if (failed) {
@@ -289,10 +296,25 @@ export class PaperEngine {
     let wins = 0;
     let sumBps = 0;
     let total = 0;
+    const byPair: Record<string, PairStats> = {};
+    const pairWins = new Map<string, number>();
+    const pairBps = new Map<string, number>();
     for (const t of this.tradeLog) {
-      if (t.realizedNetUsd > 0) wins += 1;
-      sumBps += (t.realizedNetUsd / t.notionalUsd) * 10_000;
+      const bps = (t.realizedNetUsd / t.notionalUsd) * 10_000;
+      const win = t.realizedNetUsd > 0;
+      if (win) wins += 1;
+      sumBps += bps;
       total += t.realizedNetUsd;
+      const pair = byPair[t.pairKey] ?? { n: 0, hitRate: 0, totalNetUsd: 0, avgNetBps: 0 };
+      const w = (pairWins.get(t.pairKey) ?? 0) + (win ? 1 : 0);
+      const b = (pairBps.get(t.pairKey) ?? 0) + bps;
+      pairWins.set(t.pairKey, w);
+      pairBps.set(t.pairKey, b);
+      pair.n += 1;
+      pair.hitRate = w / pair.n;
+      pair.totalNetUsd += t.realizedNetUsd;
+      pair.avgNetBps = b / pair.n;
+      byPair[t.pairKey] = pair;
     }
     return {
       trades,
@@ -303,6 +325,7 @@ export class PaperEngine {
       totalNetUsd: total,
       // Peak-to-trough of cumulative realised trading PnL (inventory mark-to-market excluded).
       maxDrawdownUsd: this.maxDrawdown,
+      byPair,
     };
   }
 

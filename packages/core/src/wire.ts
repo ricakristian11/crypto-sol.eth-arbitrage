@@ -104,6 +104,8 @@ export type PaperTradeWire = z.infer<typeof PaperTradeWireSchema>;
 
 export const VenueBalanceWireSchema = z.object({ base: bigintString, quote: bigintString });
 
+export const PairStatsWireSchema = z.object({ n: finite, hitRate: finite, totalNetUsd: finite, avgNetBps: finite });
+
 export const PaperMetricsWireSchema = z.object({
   trades: finite,
   wins: finite,
@@ -112,6 +114,7 @@ export const PaperMetricsWireSchema = z.object({
   avgNetBps: finite,
   totalNetUsd: finite,
   maxDrawdownUsd: finite,
+  byPair: z.record(z.string(), PairStatsWireSchema),
 });
 
 export const PaperSettingsWireSchema = z.object({
@@ -149,10 +152,7 @@ export const BacktestResultWireSchema = z.object({
   avgNetBps: finite,
   maxDrawdownUsd: finite,
   sharpeLike: finite,
-  byPair: z.record(
-    z.string(),
-    z.object({ n: finite, hitRate: finite, totalNetUsd: finite, avgNetBps: finite }),
-  ),
+  byPair: z.record(z.string(), PairStatsWireSchema),
 });
 export type BacktestResultWire = z.infer<typeof BacktestResultWireSchema>;
 
@@ -306,6 +306,12 @@ export function paperTradeFromWire(wire: PaperTradeWire): PaperTrade {
   };
 }
 
+function metricsCopy<T extends { byPair: Record<string, { n: number; hitRate: number; totalNetUsd: number; avgNetBps: number }> }>(m: T): T {
+  const byPair: Record<string, { n: number; hitRate: number; totalNetUsd: number; avgNetBps: number }> = {};
+  for (const [k, v] of Object.entries(m.byPair)) byPair[k] = { ...v };
+  return { ...m, byPair };
+}
+
 function balancesToWire(balances: Record<string, VenueBalance>): Record<string, { base: string; quote: string }> {
   const out: Record<string, { base: string; quote: string }> = {};
   for (const [venue, b] of Object.entries(balances)) out[venue] = { base: b.base.toString(), quote: b.quote.toString() };
@@ -322,7 +328,7 @@ export function paperStateToWire(state: PaperState): PaperStateWire {
   return {
     ...state,
     balances: balancesToWire(state.balances),
-    metrics: { ...state.metrics },
+    metrics: metricsCopy(state.metrics),
     equityCurve: state.equityCurve.map((p) => ({ ...p })),
     lastTrades: state.lastTrades.map(paperTradeToWire),
     settings: { ...state.settings },
@@ -333,7 +339,7 @@ export function paperStateFromWire(wire: PaperStateWire): PaperState {
   return {
     ...wire,
     balances: balancesFromWire(wire.balances),
-    metrics: { ...wire.metrics },
+    metrics: metricsCopy(wire.metrics),
     equityCurve: wire.equityCurve.map((p) => ({ ...p })),
     lastTrades: wire.lastTrades.map(paperTradeFromWire),
     settings: { ...wire.settings },

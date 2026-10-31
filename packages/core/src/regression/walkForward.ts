@@ -1,4 +1,4 @@
-import { REGRESSION_FEATURES, featuresToArray, type FeatureName, type FeatureVector } from '../features/names.js';
+import { FEATURE_NAMES, REGRESSION_FEATURES, featuresToArray, type FeatureName, type FeatureVector } from '../features/names.js';
 import { fitRidge, predict, type RidgeModel } from './ridge.js';
 
 export interface RidgeSignalOptions {
@@ -123,10 +123,11 @@ export class RidgeSignal {
     return { n, oosHitRate: hits / n, mae: absErr / n, r2: sst === 0 ? 0 : 1 - sse / sst };
   }
 
-  /** Standardised coefficients by feature name, or null before the first fit. */
+  /** Standardised coefficients by feature name (0 for features the model does not use), or null before the first fit. */
   coefficients(): Record<FeatureName, number> | null {
     if (this.model === null) return null;
     const out: Partial<Record<FeatureName, number>> = {};
+    for (const name of FEATURE_NAMES) out[name] = 0;
     this.options.featureNames.forEach((name, j) => {
       out[name] = this.model?.coefficients[j] ?? 0;
     });

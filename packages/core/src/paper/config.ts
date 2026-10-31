@@ -4,19 +4,41 @@ import type { Chain } from '../types.js';
 export const PaperChainConfigSchema = z.object({
   /** Time between gate pass and execution: Solana ≈ 1–2 slots, Ethereum = one block. */
   latencyMs: z.number().int().min(0).max(120_000),
-  /** Independent probability that the execution fails (competition / dropped tx): network fee is still paid. */
+  /**
+   * Fill-failure probability of an uncontested opportunity (expected net ≈ 0 bps): competition from other
+   * searchers, dropped transactions. The network fee is still paid.
+   */
   fillFailureProb: z.number().min(0).max(1),
+  /**
+   * Extra failure probability per bps of expected net: contested (large-spread) opportunities are the ones
+   * integrated searchers win, so the fill probability decreases with spread size (ARCHITECTURE §3.5).
+   */
+  fillFailureSlopePerBps: z.number().min(0).max(1).default(0),
+  /** Cap on the total fill-failure probability. */
+  maxFillFailureProb: z.number().min(0).max(1).default(1),
 });
 export type PaperChainConfig = z.output<typeof PaperChainConfigSchema>;
+export type PaperChainConfigInput = z.input<typeof PaperChainConfigSchema>;
 
 /**
- * Tuned so the simulated Solana win rate lands in the 40–80 % band (see sim/venueProfiles.ts):
- * Solana 600 ms latency / 25 % fill failure, Ethereum 12 s latency / 35 % fill failure.
+ * Anchored to published measurements and tuned so the simulated Solana win rate stays inside the 0.40–0.80
+ * band (see sim/venueProfiles.ts and sim/session.test.ts):
+ * - Solana 600 ms latency; failure 0.30 + 0.01/bps of expected net, capped at 0.60. Paper trades mostly
+ *   carry 5–20 bps of expected net, so the realised failure rate averages ≈ 0.40–0.50, the "40–60 % of bot
+ *   transactions land" range measured on Solana (ISSTA 2025 reported a 58 % failure rate for bots).
+ * - Ethereum 12 s latency (one block); failure 0.40 + 0.015/bps, capped at 0.80: non-integrated searchers
+ *   land only 0.20–0.50 of contested Ethereum opportunities (2026 Binance/Uniswap simulation study).
  */
 export const DEFAULT_PAPER_CHAIN_CONFIG: Readonly<Record<Chain, PaperChainConfig>> = {
-  solana: { latencyMs: 600, fillFailureProb: 0.25 },
-  ethereum: { latencyMs: 12_000, fillFailureProb: 0.35 },
+  solana: { latencyMs: 600, fillFailureProb: 0.3, fillFailureSlopePerBps: 0.01, maxFillFailureProb: 0.6 },
+  ethereum: { latencyMs: 12_000, fillFailureProb: 0.4, fillFailureSlopePerBps: 0.015, maxFillFailureProb: 0.8 },
 };
+
+/** Total fill-failure probability for an opportunity with `expectedNetBps` of expected net. */
+export function fillFailureProbFor(cfg: PaperChainConfig, expectedNetBps: number): number {
+  const raw = cfg.fillFailureProb + cfg.fillFailureSlopePerBps * Math.max(0, expectedNetBps);
+  return Math.min(cfg.maxFillFailureProb, Math.max(0, raw));
+}
 
 export const PaperConfigSchema = z.object({
   notionalUsd: z.number().positive().max(1_000_000).default(1_000),

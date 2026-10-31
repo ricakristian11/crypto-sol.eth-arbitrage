@@ -1,14 +1,9 @@
-import type { OpportunitySnapshot } from './types.js';
+import type { OpportunitySnapshot, PairStats } from './types.js';
+
+export type { PairStats };
 
 export interface BacktestOptions {
   notionalUsd: number;
-}
-
-export interface PairStats {
-  n: number;
-  hitRate: number;
-  totalNetUsd: number;
-  avgNetBps: number;
 }
 
 export interface BacktestResult {

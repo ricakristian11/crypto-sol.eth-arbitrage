@@ -167,6 +167,14 @@ export interface VenueBalance {
   quote: bigint;
 }
 
+/** Per venue-pair statistics, shared by the paper engine and the backtest. */
+export interface PairStats {
+  n: number;
+  hitRate: number;
+  totalNetUsd: number;
+  avgNetBps: number;
+}
+
 export interface PaperMetrics {
   trades: number;
   wins: number;
@@ -175,6 +183,8 @@ export interface PaperMetrics {
   avgNetBps: number;
   totalNetUsd: number;
   maxDrawdownUsd: number;
+  /** Keyed by `buyVenue->sellVenue`. */
+  byPair: Record<string, PairStats>;
 }
 
 export interface EquityPoint {
