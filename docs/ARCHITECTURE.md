@@ -186,16 +186,21 @@ interface FeedAdapter {
   * Binance: `wss://data-stream.binance.vision/stream?streams=solusdt@bookTicker/ethusdt@bookTicker` (market-data
     host, no key). Payload `{stream, data: {u, s, b, B, a, A}}` with string prices. Server pings every 20 s; reply
     pong (ws does this); 24 h connection limit → proactive reconnect at 23 h; ≤ 5 client messages/s.
-    binance.com answers HTTP 451 to US IPs → fall back to `wss://stream.binance.us:9443` (same grammar).
+    binance.com answers HTTP 451 to US IPs: probe `GET https://data-api.binance.vision/api/v3/ping` at startup and on 451
+    switch to `wss://stream.binance.us:9443` (same grammar; pair symbols verified via `api.binance.us/api/v3/exchangeInfo`).
   * Coinbase: `wss://advanced-trade-ws.coinbase.com`, `{"type":"subscribe","product_ids":["SOL-USD","ETH-USD"],"channel":"ticker"}`
-    (no JWT needed for public channels). Messages `{channel:'ticker', events:[{type, tickers:[{product_id, price, best_bid, best_ask, ...}]}]}`.
+    plus a second subscribe to the `heartbeats` channel (dead-connection detection; the official SDK does the same).
+    No JWT needed for public channels. Messages `{channel:'ticker', events:[{type, tickers:[{product_id, price, best_bid, best_ask, ...}]}]}`.
+    Limits: 8 connections/s and 8 unauthenticated messages/s per IP. Keyless REST fallback:
+    `GET /api/v3/brokerage/market/product_book?product_id=SOL-USD` (`/best_bid_ask` is authenticated-only).
   * Kraken: `wss://ws.kraken.com/v2`, `{"method":"subscribe","params":{"channel":"ticker","symbol":["SOL/USD","ETH/USD"],"event_trigger":"bbo"}}`.
     Messages `{channel:'ticker', type:'snapshot'|'update', data:[{symbol, bid, ask, last, ...}]}` (JSON numbers).
     Heartbeat channel ≈ 1/s when idle; client `{"method":"ping"}` keepalive. Subscriptions are not restored after reconnect.
   * All: full-jitter exponential backoff (base 500 ms, cap 30 s, reset after 30 s stable), heartbeat watchdog
     (`terminate()` when silent), resubscribe on reconnect, parse into `VenueQuote` (buy at ask, sell at bid, taker fee).
-  * Taker fee defaults (bps, base tier, as of Oct 2026): Binance 10, Coinbase (US) 90, Kraken 80. These make most
-    DEX↔CEX spreads unprofitable at the base tier, which is realistic and is shown in the breakeven column.
+  * Taker fee defaults (bps, base tier, as of Oct 2026): Binance 10, Coinbase (US) 90, Kraken 80, each stored with an
+    `asOf` date and source URL and shown with a "fees as of 2026-10" note in the UI. These make most DEX↔CEX spreads
+    unprofitable at the base tier, which is realistic and is shown in the breakeven column.
 * **Solana DEX adapters**: pool discovery via the Raydium / Orca / Meteora REST APIs (cached, refreshed every few
   minutes), live prices from on-chain account reads through `@solana/kit` (`getMultipleAccounts` on vaults, Whirlpool
   and LbPair accounts, one batched RPC call per tick), a Jupiter quote poller (both directions, staggered under the
