@@ -1,0 +1,45 @@
+{
+  "name": "crypto-sol-eth-arbitrage",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Paper-trading arbitrage platform for Solana and Ethereum with a linear-regression signal (prod) and an LLM pattern miner (dev/beta).",
+  "license": "MIT",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter './packages/**' --filter './apps/**' run build",
+    "typecheck": "pnpm -r --parallel run typecheck",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "playwright test",
+    "dev": "pnpm -r --parallel --filter @arb/api --filter @arb/web run dev",
+    "backtest": "pnpm --filter @arb/scripts run backtest",
+    "clean": "pnpm -r exec rm -rf dist coverage .turbo && rm -rf node_modules/.vite"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.63.0",
+    "@types/node": "22.20.5",
+    "@vitest/coverage-v8": "5.0.5",
+    "eslint": "10.14.0",
+    "eslint-config-prettier": "10.1.8",
+    "prettier": "3.9.10",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "vitest": "5.0.5"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

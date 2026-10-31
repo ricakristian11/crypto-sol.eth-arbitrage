@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+!.env.*.example
+data/history/*.jsonl
+data/patterns.json
+test-results/
+playwright-report/
+cdk.out/
+.DS_Store
+*.log

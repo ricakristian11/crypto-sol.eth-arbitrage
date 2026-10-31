@@ -1,0 +1,18 @@
+{
+  "name": "@arb/scripts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CLI tools: backtest / validation report, fixture recorder.",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "backtest": "tsx src/backtest.ts",
+    "record-fixtures": "tsx src/record-fixtures.ts"
+  },
+  "dependencies": {
+    "@arb/core": "workspace:*",
+    "@arb/feeds": "workspace:*",
+    "zod": "4.6.7"
+  }
+}
