@@ -1,0 +1,247 @@
+import type { Chain } from '../types.js';
+import type { VenueId } from '../venues.js';
+
+/**
+ * Simulator profiles. Every constant below is a realism choice, not a fit to make tests pass:
+ *
+ * - Fair price follows a GBM with a 2-state volatility regime. Calm 3 bps/√s ≈ 9 % daily vol,
+ *   volatile 9 bps/√s ≈ 27 % daily: the range seen on SOL and ETH in 2024–2026.
+ * - Each venue trades at the fair price plus a basis that mean-reverts (Ornstein–Uhlenbeck).
+ *   CEX bases are tight (arbitrageurs keep them within a few bps); DEX pools lag and carry a
+ *   slightly positive basis (LP fee asymmetry), with stationary std = vol / √(2θ) ≈ 2–4 bps.
+ * - Dislocations: one venue jumps ±5–40 bps (liquidation, big taker) and decays with a 2–15 s
+ *   half-life as arbitrageurs lean on it. A 15 % fat tail reaches 40–80 bps so that some events
+ *   clear the fee hurdle (Binance 10 bps taker + Meteora 20 bps LP + impact + rebalance ≈ 34 bps).
+ *   Rate 1 event / 40 s on Solana. On Ethereum, pool prices only move once per 12 s block, so a
+ *   dislocation persists at least one block and decays more slowly (10–40 s half-life).
+ * - CEX bid/ask spread 2–6 bps (SOL/USDT and ETH/USDT top-of-book on major venues), depth
+ *   $50k–$250k at the top with 2–5 bps slippage per extra $10k.
+ * - DEX TVL sets constant-product impact: Raydium SOL/USDC ≈ $20M, Orca ≈ $40M, Meteora ≈ $15M,
+ *   Jupiter (route) ≈ $60M; Uniswap 0.05 % ≈ $150M, 0.30 % ≈ $40M, Sushi ≈ $3M (demo), Curve ≈ $25M.
+ * - Fees: Solana priority fee is a log-OU around 20 000 µ-lamports/CU with spikes (×8, ~1 per 10 min);
+ *   Ethereum base fee is a log-OU around 2 gwei clamped to 0.3–30 gwei with spikes (×4, ~1 per 10 min).
+ * - A venue occasionally goes stale (no update for 1–5 ticks): feed hiccups, rate limits.
+ *
+ * Tuned defaults (2 simulated hours, seed 42, Solana, 600 ms latency, 25 % fill failure) give
+ * ≥ 10 paper trades and a win rate inside the 0.40–0.80 band; see sim/session.test.ts.
+ */
+export interface VenueProfile {
+  basisMeanBps: number;
+  basisThetaPerSec: number;
+  basisVolBps: number;
+  /** CEX bid/ask spread (bps); 0 for DEX. */
+  spreadBps: number;
+  topOfBookUsd: number;
+  slippageBpsPer10k: number;
+  /** DEX virtual depth; 0 for CEX. */
+  tvlUsd: number;
+  /** Fee actually charged by the route when the reported fee differs (Jupiter). */
+  chargedFeeBps?: number;
+  staleProbPerTick: number;
+  staleTicksMax: number;
+  /** Relative frequency with which dislocations hit this venue. */
+  dislocationWeight: number;
+}
+
+export interface RegimeProfile {
+  calmVolBpsPerSqrtSec: number;
+  volatileVolBpsPerSqrtSec: number;
+  pCalmToVolatilePerSec: number;
+  pVolatileToCalmPerSec: number;
+}
+
+export interface DislocationProfile {
+  ratePerSec: number;
+  minBps: number;
+  maxBps: number;
+  tailProb: number;
+  tailMaxBps: number;
+  halfLifeMinSec: number;
+  halfLifeMaxSec: number;
+  /** Dislocations below this magnitude are dropped. */
+  floorBps: number;
+}
+
+export interface SolanaFeeProfile {
+  kind: 'solana';
+  cuPriceMeanMicroLamports: number;
+  cuPriceMinMicroLamports: number;
+  cuPriceMaxMicroLamports: number;
+  logVolPerSqrtSec: number;
+  thetaPerSec: number;
+  spikeProbPerSec: number;
+  spikeMultiplier: number;
+  jitoTipLamports: number;
+}
+
+export interface EthereumFeeProfile {
+  kind: 'ethereum';
+  baseFeeMeanGwei: number;
+  baseFeeMinGwei: number;
+  baseFeeMaxGwei: number;
+  logVolPerSqrtSec: number;
+  thetaPerSec: number;
+  spikeProbPerSec: number;
+  spikeMultiplier: number;
+  priorityFeeGwei: number;
+}
+
+export type FeeProfile = SolanaFeeProfile | EthereumFeeProfile;
+
+export interface ChainProfile {
+  chain: Chain;
+  initialPriceUsd: number;
+  regime: RegimeProfile;
+  dislocation: DislocationProfile;
+  /** DEX pool state changes this often (slot / block). */
+  dexUpdateIntervalMs: number;
+  fee: FeeProfile;
+  venues: Partial<Record<VenueId, VenueProfile>>;
+}
+
+function cex(spreadBps: number, topOfBookUsd: number, basisVolBps: number): VenueProfile {
+  return {
+    basisMeanBps: 0,
+    basisThetaPerSec: 0.3,
+    basisVolBps,
+    spreadBps,
+    topOfBookUsd,
+    slippageBpsPer10k: 3,
+    tvlUsd: 0,
+    staleProbPerTick: 0.004,
+    staleTicksMax: 3,
+    dislocationWeight: 1,
+  };
+}
+
+function dex(tvlUsd: number, basisMeanBps: number, basisVolBps: number, weight: number): VenueProfile {
+  return {
+    basisMeanBps,
+    basisThetaPerSec: 0.15,
+    basisVolBps,
+    spreadBps: 0,
+    topOfBookUsd: 0,
+    slippageBpsPer10k: 0,
+    tvlUsd,
+    staleProbPerTick: 0.006,
+    staleTicksMax: 5,
+    dislocationWeight: weight,
+  };
+}
+
+export const SOLANA_PROFILE: ChainProfile = {
+  chain: 'solana',
+  initialPriceUsd: 150,
+  regime: {
+    calmVolBpsPerSqrtSec: 3,
+    volatileVolBpsPerSqrtSec: 9,
+    pCalmToVolatilePerSec: 1 / 600,
+    pVolatileToCalmPerSec: 1 / 180,
+  },
+  dislocation: {
+    ratePerSec: 1 / 40,
+    minBps: 5,
+    maxBps: 40,
+    tailProb: 0.15,
+    tailMaxBps: 80,
+    halfLifeMinSec: 2,
+    halfLifeMaxSec: 15,
+    floorBps: 0.25,
+  },
+  dexUpdateIntervalMs: 400,
+  fee: {
+    kind: 'solana',
+    cuPriceMeanMicroLamports: 20_000,
+    cuPriceMinMicroLamports: 1_000,
+    cuPriceMaxMicroLamports: 2_000_000,
+    logVolPerSqrtSec: 0.05,
+    thetaPerSec: 0.02,
+    spikeProbPerSec: 1 / 600,
+    spikeMultiplier: 8,
+    jitoTipLamports: 0,
+  },
+  venues: {
+    binance: cex(2, 250_000, 1),
+    coinbase: cex(4, 100_000, 1.2),
+    kraken: cex(6, 50_000, 1.5),
+    raydium: dex(20_000_000, 1, 2, 2),
+    orca: dex(40_000_000, 1, 1.8, 1.5),
+    meteora: dex(15_000_000, 1.5, 2.2, 2.5),
+    jupiter: { ...dex(60_000_000, 0.5, 1.5, 1), chargedFeeBps: 20 },
+  },
+};
+
+export const ETHEREUM_PROFILE: ChainProfile = {
+  chain: 'ethereum',
+  initialPriceUsd: 3_000,
+  regime: {
+    calmVolBpsPerSqrtSec: 2.5,
+    volatileVolBpsPerSqrtSec: 8,
+    pCalmToVolatilePerSec: 1 / 600,
+    pVolatileToCalmPerSec: 1 / 180,
+  },
+  dislocation: {
+    ratePerSec: 1 / 45,
+    minBps: 5,
+    maxBps: 40,
+    tailProb: 0.15,
+    tailMaxBps: 80,
+    halfLifeMinSec: 10,
+    halfLifeMaxSec: 40,
+    floorBps: 0.25,
+  },
+  dexUpdateIntervalMs: 12_000,
+  fee: {
+    kind: 'ethereum',
+    baseFeeMeanGwei: 2,
+    baseFeeMinGwei: 0.3,
+    baseFeeMaxGwei: 30,
+    logVolPerSqrtSec: 0.04,
+    thetaPerSec: 0.01,
+    spikeProbPerSec: 1 / 600,
+    spikeMultiplier: 4,
+    priorityFeeGwei: 0.5,
+  },
+  venues: {
+    binance: cex(2, 250_000, 1),
+    coinbase: cex(3, 150_000, 1.2),
+    kraken: cex(5, 80_000, 1.5),
+    'uniswap-v3-500': dex(150_000_000, 0.5, 1.5, 2),
+    'uniswap-v3-3000': dex(40_000_000, 1.5, 2.5, 1.5),
+    'sushiswap-v2': dex(3_000_000, 2, 4, 2.5),
+    'curve-tricrypto': dex(25_000_000, 1, 2, 1.5),
+  },
+};
+
+export function profileFor(chain: Chain): ChainProfile {
+  return chain === 'solana' ? SOLANA_PROFILE : ETHEREUM_PROFILE;
+}
+
+export interface ProfileOverrides {
+  initialPriceUsd?: number;
+  regime?: Partial<RegimeProfile>;
+  dislocation?: Partial<DislocationProfile>;
+  dexUpdateIntervalMs?: number;
+  fee?: Partial<FeeProfile>;
+  venues?: Partial<Record<VenueId, Partial<VenueProfile>>>;
+}
+
+/** Shallow per-section merge; venue overrides merge per venue. */
+export function mergeProfile(base: ChainProfile, overrides: ProfileOverrides = {}): ChainProfile {
+  const venues: Partial<Record<VenueId, VenueProfile>> = { ...base.venues };
+  for (const [id, patch] of Object.entries(overrides.venues ?? {})) {
+    const key = id as VenueId;
+    const existing = venues[key];
+    if (existing !== undefined && patch !== undefined) venues[key] = { ...existing, ...patch };
+  }
+  const fee = { ...base.fee, ...(overrides.fee ?? {}) } as FeeProfile;
+  return {
+    chain: base.chain,
+    initialPriceUsd: overrides.initialPriceUsd ?? base.initialPriceUsd,
+    regime: { ...base.regime, ...(overrides.regime ?? {}) },
+    dislocation: { ...base.dislocation, ...(overrides.dislocation ?? {}) },
+    dexUpdateIntervalMs: overrides.dexUpdateIntervalMs ?? base.dexUpdateIntervalMs,
+    fee,
+    venues,
+  };
+}
