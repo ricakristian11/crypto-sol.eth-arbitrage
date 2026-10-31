@@ -33,6 +33,12 @@ export default tseslint.config(
       '@typescript-eslint/consistent-type-definitions': ['error', 'interface'],
       'no-console': ['error', { allow: ['warn', 'error'] }],
       eqeqeq: ['error', 'always'],
+      // Security: no dynamic code generation anywhere (see docs/SECURITY.md). The rule DSL is
+      // evaluated by a tree walker, never by eval/Function. The type-aware
+      // @typescript-eslint/no-implied-eval from recommendedTypeChecked stays on as well.
+      'no-eval': 'error',
+      'no-implied-eval': 'error',
+      'no-new-func': 'error',
     },
   },
   {

@@ -1,0 +1,25 @@
+# Build context is the repo root (infra/docker/Dockerfile does `COPY . .` in the build stage).
+# Keep secrets, local state and build output out of every image layer.
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+.git
+.github
+node_modules
+**/node_modules
+dist
+**/dist
+coverage
+**/coverage
+cdk.out
+test-results
+playwright-report
+data/history/*.jsonl
+data/patterns.json
+*.log
+.DS_Store
+*.tsbuildinfo
+.vite
