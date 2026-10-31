@@ -8,10 +8,12 @@ environment. Verify them in the AWS Pricing Calculator before committing to a bu
 
 ## 1. Nodes: AWS Blockchain Node Runners (not Amazon Managed Blockchain)
 
-**Do not plan on Amazon Managed Blockchain (AMB).** AMB Access (Ethereum, Bitcoin, Polygon), AMB Query and the
-Hyperledger Fabric service stopped accepting new customers on **2026-10-29** and reach end of support at the
-**end of September 2027**. There was never an AMB offering for Solana. AWS's own migration guidance points to
-self-managed nodes built with open-source infrastructure as code.
+**Do not plan on Amazon Managed Blockchain (AMB).** According to the AWS documentation pages for the service, AMB
+Access (Ethereum, Bitcoin, Polygon), AMB Query and the Hyperledger Fabric service stopped accepting new customers on
+**2026-10-29** and reach end of support at the **end of September 2027** (the AWS hosts were not reachable from the
+build environment, so this was confirmed from the documentation text as surfaced by search rather than fetched
+directly; verify at `docs.aws.amazon.com/managed-blockchain`). There was never an AMB offering for Solana. AWS's own
+migration guidance points to self-managed nodes built with open-source infrastructure as code.
 
 The supported path is **AWS Blockchain Node Runners** (`github.com/aws-samples/aws-blockchain-node-runners`),
 an AWS-samples CDK application (MIT-0) with per-protocol npm *blueprints*: `aws-bnr-blueprint-solana` and
@@ -47,7 +49,9 @@ CLIENT_CONFIG=agave-4.3.0-rpc-base.sh
 INSTANCE_TYPE=i7i.12xlarge
 CPU_TYPE=x86_64
 DEPLOYMENT_MODE=single-node          # or ha-nodes with HA_NUMBER_OF_NODES=2
-TRAFFIC_SHAPING_ENABLED=true         # caps egress; unshaped mainnet RPC can push 100–200 TiB/month
+TRAFFIC_SHAPING_ENABLED=true         # caps egress; unshaped mainnet RPC ≈ 150 TiB/month, 40 Mbit ≈ 0.4 TiB
+TRAFFIC_SHAPING_RATE_MBIT=40
+TRAFFIC_SHAPING_MAX_BLOCKS_BEHIND=10  # shaping relaxes if the node falls behind
 AWS_AZ=us-east-1a                    # same AZ as the ECS tasks (section 3)
 ```
 Base RPC (no account indexes) is sufficient for this project: venue prices come from DEX REST/quote APIs and the
@@ -78,7 +82,13 @@ ETH_CONSENSUS_SUPERNODE=false         # PeerDAS supernode adds 0.5–0.7 TB of b
 ETH_CHECKPOINT_SYNC_URL=https://beaconstate.ethstaker.cc
 AWS_AZ=us-east-1a
 ```
-Checkpoint sync brings the node up in 6–24 h. Reth or Nethermind are drop-in alternatives via `CLIENT_CONFIG`.
+Checkpoint sync brings the node up in 6–24 h. Nethermind (`nethermind-2.0.0-teku-26.8.0-full.yml`) and Besu
+(`besu-26.8.1-teku-26.8.0-full.yml`) are drop-in full-node alternatives via `CLIENT_CONFIG`; the blueprint ships Reth and
+Erigon only as *archive* configurations. The package default volume (3 072 GiB / 16 000 IOPS) is larger than the
+README recommendation above; use the sample `.env` values. `ETH_CONSENSUS_SUPERNODE` accepts `true` / `semi` / `false`.
+
+**Cheap dev/beta node:** the blueprint's Hoodi testnet profile (`r7g.xlarge`, 200 GB gp3, ≈ 125 GB used, syncs in about
+an hour) is a good way to exercise the Ethereum adapter end to end before paying for mainnet.
 
 ### 1.3 Deploying a blueprint
 ```
@@ -118,8 +128,9 @@ running your own nodes for an arbitrage bot.
 | Placement | any AZ | **same AZ as the Node Runners stack** (single-AZ subnet in `awsvpcConfiguration`) |
 
 Why not EKS: a $73/month control plane and Kubernetes operations for one or two services buys nothing here.
-Why not AWS Copilot: it reached end of support on 2026-06-12 and the repo is archived; AWS points to
-**ECS Express Mode** (zero-IaC Fargate service with ALB and HTTPS) or CDK `aws-ecs-patterns` L3 constructs.
+Why not AWS Copilot: it reached end of support on 2026-06-12 (stated in its own README) and the repo is archived; the
+current zero-IaC alternative is **ECS Express Mode** (Fargate service with ALB and HTTPS), and the IaC alternative is
+CDK `aws-ecs-patterns` L3 constructs.
 This repo uses CDK because the nodes are CDK too and the app is TypeScript (`infra/cdk`).
 
 ```
