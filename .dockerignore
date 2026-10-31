@@ -2,10 +2,12 @@
 # Keep secrets, local state and build output out of every image layer.
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
 !.env.*.example
-*.pem
-*.key
+**/*.pem
+**/*.key
 .git
 .github
 node_modules
@@ -15,6 +17,7 @@ dist
 coverage
 **/coverage
 cdk.out
+**/cdk.out
 test-results
 playwright-report
 data/history/*.jsonl
