@@ -68,6 +68,7 @@ export const ENV_KEYS = [
   'SOLANA_VENUES',
   'JUPITER_API_KEY',
   'JUPITER_POLL_MS',
+  'SOLANA_JITO_TIP_LAMPORTS',
   'ETH_RPC_URL',
   'ETH_VENUES',
   'ETH_POLL_MS',
@@ -234,6 +235,7 @@ function schemaFor(env: AppEnv) {
     SOLANA_VENUES: listOf(SOLANA_DEX_VENUE_IDS, SOLANA_DEX_VENUE_IDS.join(',')),
     JUPITER_API_KEY: z.string().min(1).max(256).optional(),
     JUPITER_POLL_MS: int().min(100).max(600_000).default(4_000),
+    SOLANA_JITO_TIP_LAMPORTS: int().min(0).max(1_000_000_000).default(100_000),
     ETH_RPC_URL: z
       .string()
       .default('https://ethereum-rpc.publicnode.com')
@@ -413,6 +415,7 @@ export function loadConfig(source: EnvSource, options: LoadConfigOptions = {}): 
       venues: raw.SOLANA_VENUES,
       jupiterApiKey: raw.JUPITER_API_KEY,
       jupiterPollMs: raw.JUPITER_POLL_MS,
+      jitoTipLamports: raw.SOLANA_JITO_TIP_LAMPORTS,
     },
     ethereum: { rpcUrls: raw.ETH_RPC_URL, venues: raw.ETH_VENUES, pollMs: raw.ETH_POLL_MS },
   });

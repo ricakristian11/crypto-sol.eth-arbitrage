@@ -54,5 +54,6 @@ LIVE_FEEDS=1 pnpm --filter @arb/feeds exec vitest run live
 
 ## Deviations from the spec
 
-`FeedSnapshot.dataSource` has a fifth value, `replay`, so a replayed file is never badged LIVE or
-SIMULATED (the core wire `DataSourceSchema` needs that value added when the API wires it up).
+`FeedSnapshot.dataSource` has a fifth value, `replay`, so inside the feeds package a replayed file is
+never confused with live data. The API maps it to `simulated` on the wire (`wireDataSource` in
+`apps/api/src/runtime/orchestrator.ts`), so the dashboard badges a replay as SIMULATED.

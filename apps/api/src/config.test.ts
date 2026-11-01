@@ -57,6 +57,7 @@ describe('loadConfig: dev defaults', () => {
     expect(c.feeds.solana.rpcUrl).toBe('https://api.mainnet-beta.solana.com');
     expect(c.feeds.solana.venues).toEqual(['raydium', 'orca', 'meteora', 'jupiter']);
     expect(c.feeds.solana.jupiterPollMs).toBe(4_000);
+    expect(c.feeds.solana.jitoTipLamports).toBe(100_000);
     expect(c.feeds.ethereum.rpcUrls).toEqual(['https://ethereum-rpc.publicnode.com']);
     expect(c.feeds.ethereum.venues).toEqual([
       'uniswap-v3-500',

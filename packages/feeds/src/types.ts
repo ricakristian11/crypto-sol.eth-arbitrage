@@ -14,8 +14,20 @@ export interface FeedAdapter {
   readonly kind: FeedKind;
   /** Venue ids this adapter produces quotes for (the manager tracks health per venue). */
   readonly venues: readonly string[];
+  /**
+   * Optional health thresholds for one of this adapter's venues, overriding the FeedManager
+   * defaults (5 s stale / 20 s down): a venue that updates once per block declares its cadence
+   * here. `undefined` keeps the defaults.
+   */
+  healthThresholds?(venue: string): HealthThresholds | undefined;
   start(sink: FeedSink): Promise<void>;
   stop(): Promise<void>;
+}
+
+/** Update-age thresholds of a venue: `stale` past `staleAfterMs`, `down` past `downAfterMs`. */
+export interface HealthThresholds {
+  staleAfterMs: number;
+  downAfterMs: number;
 }
 
 /** pino-compatible subset: (obj, msg). The API injects its pino instance; tests use the noop. */

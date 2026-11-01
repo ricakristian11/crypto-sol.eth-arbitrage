@@ -3,7 +3,7 @@
  * these with `void action(...)`; nothing here throws.
  */
 import type { Chain } from '@arb/core';
-import type { PaperSettingsPatchWire } from '@arb/core/wire';
+import type { PaperSettingsPatchWire, VenueQuoteWire } from '@arb/core/wire';
 import * as api from './api.js';
 import type { ApiResult } from './api.js';
 import type { Pending, Store } from './store.js';
@@ -27,6 +27,14 @@ async function withPending(
   }
 }
 
+/** Newest quote timestamp in a /api/prices payload (server time), or null when it is empty. */
+function serverTs(quotes: readonly VenueQuoteWire[] | null): number | null {
+  if (quotes === null || quotes.length === 0) return null;
+  let max = Number.NEGATIVE_INFINITY;
+  for (const q of quotes) if (q.ts > max) max = q.ts;
+  return Number.isFinite(max) ? max : null;
+}
+
 /** Reload everything the view of one chain shows via REST (also used while the socket is down). */
 export async function refreshChain(store: Store, chain: Chain): Promise<void> {
   const llmEnabled = store.getState().config?.llm.enabled ?? true;
@@ -38,8 +46,11 @@ export async function refreshChain(store: Store, chain: Chain): Promise<void> {
     api.getSignals(chain),
     llmEnabled ? api.getPatterns(chain) : Promise.resolve(null),
   ]);
-  const ts = Date.now();
   const quotes = surface(store, 'GET /api/prices', prices);
+  // Stamp REST rows with server time (the newest quote ts), as the socket does: a client clock
+  // ahead of the server would otherwise make every later WS tick look out of order and freeze the
+  // price chart for the skew duration after each reconnect.
+  const ts = serverTs(quotes) ?? Date.now();
   if (quotes !== null) {
     store.dispatch({ type: 'envelope', envelope: { type: 'quotes', chain, ts, payload: quotes } });
   }
@@ -171,6 +182,7 @@ export async function resetPaper(store: Store, chain: Chain): Promise<void> {
       });
       return;
     }
+    store.dispatch({ type: 'clear_trades', chain });
     await refreshChain(store, chain);
   });
 }

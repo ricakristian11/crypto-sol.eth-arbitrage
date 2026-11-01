@@ -39,7 +39,41 @@ export class FeedConfigError extends FeedError {}
 /** A boot-time invariant failed (pool missing, coin order mismatch, fee tier disabled). */
 export class FeedBootError extends FeedError {}
 
+/**
+ * Longest text `errorMessage` returns. Provider errors (viem, the Anthropic SDK) are multi-line and
+ * embed request bodies; a feed status message or a log line needs the first few hundred characters.
+ */
+export const MAX_ERROR_MESSAGE_CHARS = 400;
+
+const URL_PATTERN = /\b(?:https?|wss?):\/\/[^\s'"<>)\]]+/gi;
+
+/**
+ * Replaces every URL in `text` by its scheme and host. Userinfo, path, query and fragment are
+ * dropped because RPC provider keys usually live there (`https://<provider>/v2/<KEY>`), and viem
+ * puts the full request URL into every transport error (SECURITY.md §1.1, §3.9). Error text reaches
+ * `FeedStatus.message` (public `/api/health`, the `feed_status` WebSocket event, the dashboard) and
+ * the logs, so the key must never travel with it.
+ */
+export function redactUrls(text: string): string {
+  return text.replace(URL_PATTERN, (match) => {
+    try {
+      const url = new URL(match);
+      return `${url.protocol}//${url.host}`;
+    } catch {
+      return `${match.slice(0, match.indexOf(':'))}://[redacted]`;
+    }
+  });
+}
+
+/**
+ * Message of an error as it may be logged, broadcast or shown: URLs reduced to scheme + host,
+ * whitespace collapsed to one line, length capped at `MAX_ERROR_MESSAGE_CHARS`.
+ */
 export function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return typeof error === 'string' ? error : 'unknown error';
+  const raw =
+    error instanceof Error ? error.message : typeof error === 'string' ? error : 'unknown error';
+  const text = redactUrls(raw).replace(/\s+/g, ' ').trim();
+  return text.length > MAX_ERROR_MESSAGE_CHARS
+    ? `${text.slice(0, MAX_ERROR_MESSAGE_CHARS)}…`
+    : text;
 }

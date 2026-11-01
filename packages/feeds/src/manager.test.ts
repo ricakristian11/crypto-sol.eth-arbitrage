@@ -73,6 +73,32 @@ class FakeAdapter implements FeedAdapter {
   }
 }
 
+/** Adapter whose start() resolves only when the test says so (a CEX region probe in flight). */
+class SlowAdapter extends FakeAdapter {
+  private release: (() => void) | null = null;
+  override start(sink: FeedSink): Promise<void> {
+    if (this.failStarts > 0) return super.start(sink);
+    this.starts += 1;
+    return new Promise<void>((resolve) => {
+      this.release = () => {
+        this.sink = sink;
+        resolve();
+      };
+    });
+  }
+  resolveStart(): void {
+    this.release?.();
+    this.release = null;
+  }
+}
+
+/** Adapter that declares its own health cadence (one quote per 12 s block). */
+class BlockAdapter extends FakeAdapter {
+  healthThresholds(): { staleAfterMs: number; downAfterMs: number } {
+    return { staleAfterMs: 24_000, downAfterMs: 48_000 };
+  }
+}
+
 /** Fallback stand-in: emits simulated quotes for every venue each second once started. */
 class FakeSim extends FakeAdapter {
   tickAll(ts: number): void {
@@ -167,8 +193,10 @@ describe('FeedManager health and aggregation', () => {
     snap = manager.snapshot();
     expect(statusOf(manager, 'binance')?.health).toBe('down');
     expect(statusOf(manager, 'raydium')?.health).toBe('down');
-    expect(snap.quotes).toHaveLength(2); // last known quotes are still exposed, badged by status/ts
-    expect(manager.latestQuote('binance')?.mid).toBe(150);
+    // A down venue has no current price: its last quote is withdrawn (status keeps lastTs/health).
+    expect(snap.quotes).toHaveLength(0);
+    expect(manager.latestQuote('binance')).toBeNull();
+    expect(statusOf(manager, 'binance')?.lastTs).toBe(clock.now() - 25_002);
     const binanceTransitions = events.status.filter((s) => s.id === 'binance').map((s) => s.health);
     expect(binanceTransitions).toEqual(['live', 'stale', 'down']);
     await manager.stop();
@@ -201,6 +229,68 @@ describe('FeedManager health and aggregation', () => {
     expect(manager.snapshot().fees?.chain).toBe('solana');
     const fee = manager.marketSnapshot().networkFee;
     expect(fee?.chain === 'solana' ? fee.cuPriceMicroLamports : null).toBe(1n);
+    await manager.stop();
+  });
+
+  it('stops an adapter whose start() was still pending when the manager stopped', async () => {
+    const slow = new SlowAdapter('binance', 'solana', ['binance']);
+    const { manager } = rig({ adapters: () => [slow], fallback: 'none' });
+    const starting = manager.start();
+    await settle(2);
+    expect(slow.starts).toBe(1);
+    const stopping = manager.stop(); // waits for the pending start, then the adapter is stopped
+    expect(manager.isRunning).toBe(false);
+    await settle(2);
+    expect(slow.stops).toBe(0); // nothing to stop yet: start() has not resolved
+    slow.resolveStart();
+    await Promise.all([starting, stopping]);
+    // The late start released its sink and socket instead of running on a stopped manager.
+    expect(slow.stops).toBe(1);
+    expect(slow.sink).toBeNull();
+  });
+
+  it('stops a restarted adapter whose start() was pending at shutdown', async () => {
+    const slow = new SlowAdapter('binance', 'solana', ['binance']);
+    slow.failStarts = 1;
+    const { clock, manager } = rig({ adapters: () => [slow], fallback: 'none' });
+    await manager.start(); // first attempt rejected → restart scheduled
+    expect(slow.starts).toBe(1);
+    await clock.advanceAsync(1, 1); // restart fires; start() now pending
+    expect(slow.starts).toBe(2);
+    const stopping = manager.stop();
+    slow.resolveStart();
+    await stopping;
+    await settle(2);
+    expect(slow.stops).toBe(1);
+    expect(slow.sink).toBeNull();
+  });
+
+  it('applies an adapter-declared health cadence instead of the manager defaults', async () => {
+    const block = new BlockAdapter('ethereum-dex', 'ethereum', ['uniswap-v3-500']);
+    const cex = new FakeAdapter('binance', 'ethereum', ['binance']);
+    const clock = createFakeClock();
+    const manager = new FeedManager('ethereum', {
+      env: 'dev',
+      mode: 'live',
+      fallback: 'none',
+      adapters: () => [block, cex],
+      clock,
+      random: () => 0,
+    });
+    await manager.start();
+    block.quote('uniswap-v3-500', clock.now(), 3_000);
+    cex.quote('binance', clock.now(), 3_000);
+    const health = (venue: string): string | undefined => statusOf(manager, venue)?.health;
+    clock.advance(6_000);
+    expect(health('uniswap-v3-500')).toBe('live'); // a block poller is not stale after 5 s
+    expect(health('binance')).toBe('stale');
+    clock.advance(6_000); // 12 s: next block
+    expect(health('uniswap-v3-500')).toBe('live');
+    clock.advance(12_001); // 24 s: two missed blocks
+    expect(health('uniswap-v3-500')).toBe('stale');
+    expect(health('binance')).toBe('down');
+    clock.advance(24_000); // 48 s
+    expect(health('uniswap-v3-500')).toBe('down');
     await manager.stop();
   });
 
@@ -257,19 +347,72 @@ describe('FeedManager fallback (dev/beta only)', () => {
     expect(sim.stops).toBe(1);
   });
 
+  it('stops the fallback when the live venues recover and re-arms it for the next outage', async () => {
+    const { clock, binance, raydium, sim, manager } = rig({ env: 'beta' });
+    await manager.start();
+    const all = (ts: number): void => {
+      binance.quote('binance', ts, 150);
+      raydium.quote('raydium', ts, 150);
+      raydium.quote('orca', ts, 150);
+    };
+    all(clock.now());
+    // Venues this rig has no adapter for (jupiter, meteora, coinbase, kraken) are ignored, so the
+    // fallback is only needed when a venue with an adapter is down past the grace period.
+    await clock.advanceAsync(15_000, 1_000);
+    expect(sim.starts).toBe(0);
+    // raydium/orca stop: down after 20 s, substituted once unhealthy for ≥ 10 s.
+    for (let t = 0; t < 36; t += 1) {
+      binance.quote('binance', clock.now(), 150);
+      await clock.advanceAsync(1_000, 1_000);
+    }
+    await settle(2);
+    expect(sim.starts).toBe(1);
+    expect(manager.fallbackActive).toBe(true);
+    sim.tickAll(clock.now());
+    expect(manager.snapshot().quotes.find((q) => q.venue === 'raydium')?.source).toBe('simulated');
+    // The live adapter recovers: the simulator is stopped and its quotes withdrawn.
+    all(clock.now());
+    await clock.advanceAsync(1_000, 1_000);
+    expect(sim.stops).toBe(1);
+    expect(manager.fallbackActive).toBe(false);
+    expect(manager.snapshot().dataSource).toBe('live');
+    // A later outage is not substituted while the venue is merely stale (no simulator restart);
+    // once it is `down` (20 s) and past the grace period the simulator starts again.
+    for (let t = 0; t < 19; t += 1) {
+      binance.quote('binance', clock.now(), 150);
+      await clock.advanceAsync(1_000, 1_000);
+    }
+    expect(statusOf(manager, 'raydium')?.health).toBe('stale');
+    expect(sim.starts).toBe(1);
+    expect(manager.snapshot().quotes.find((q) => q.venue === 'raydium')?.source).toBe('live');
+    for (let t = 0; t < 3; t += 1) {
+      binance.quote('binance', clock.now(), 150);
+      await clock.advanceAsync(1_000, 1_000);
+    }
+    await settle(2);
+    expect(statusOf(manager, 'raydium')?.health).toBe('down');
+    expect(sim.starts).toBe(2);
+    expect(manager.snapshot().quotes.find((q) => q.venue === 'raydium')).toBeUndefined();
+    sim.tickAll(clock.now());
+    expect(manager.snapshot().quotes.find((q) => q.venue === 'raydium')?.source).toBe('simulated');
+    await manager.stop();
+    expect(sim.stops).toBe(2);
+  });
+
   it('never substitutes in prod: a down feed is reported as down', async () => {
     const { clock, binance, sim, manager } = rig({ env: 'prod', fallback: 'none' });
     await manager.start();
     binance.quote('binance', clock.now(), 150);
+    // a stray simulated quote from a live adapter is dropped in prod
+    binance.quote('binance', clock.now(), 1, 'simulated');
+    expect(manager.latestQuote('binance')?.mid).toBe(150);
     await clock.advanceAsync(30_000, 1_000);
     expect(sim.starts).toBe(0);
     expect(manager.fallbackActive).toBe(false);
     const snap = manager.snapshot();
     expect(snap.dataSource).toBe('down');
+    expect(snap.quotes).toEqual([]);
     expect(snap.statuses.every((s) => s.health === 'down' && s.source === 'live')).toBe(true);
-    // a stray simulated quote from a live adapter is dropped in prod
-    binance.quote('binance', clock.now(), 1, 'simulated');
-    expect(manager.latestQuote('binance')?.mid).toBe(150);
     await manager.stop();
   });
 

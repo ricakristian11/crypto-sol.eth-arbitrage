@@ -25,22 +25,22 @@ registry, empty = off), `WEB_DIST` (serve the built dashboard), `TRUST_PROXY` (A
 
 ## Endpoints (JSON; `?chain=solana|ethereum` defaults to the active chain)
 
-| method/path                                   | body / query                               | returns (`@arb/core/wire`)                                                                              |
-| --------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`                             |                                            | `HealthWire`: feeds per chain, data source, env, llm                                                    |
-| `GET /api/config`                             |                                            | `PublicConfigWire`                                                                                      |
-| `GET` / `PUT /api/chain`                      | `{ chain }`                                | `ChainWire` (both chains always run; this is the view)                                                  |
-| `GET /api/prices`                             | `?chain=`                                  | `VenueQuoteWire[]` (every quote badged `source`)                                                        |
-| `GET /api/opportunities`                      | `?chain=`                                  | ranked `OpportunityViewWire[]` with fees + gate                                                         |
-| `GET /api/paper/state`                        | `?chain=`                                  | `PaperStateWire`                                                                                        |
-| `GET /api/paper/trades`                       | `?chain=&limit=` ≤ 1000                    | `PaperTradeWire[]`                                                                                      |
-| `PUT /api/paper/settings`                     | `{ notionalUsd?, minNetBps?, autoTrade? }` | `PaperSettingsWire`                                                                                     |
-| `POST /api/paper/reset`                       | `{}`                                       | `PaperStateWire`                                                                                        |
-| `GET /api/signals`                            | `?chain=`                                  | `SignalsWire` (coefficients, OOS metrics, last pred)                                                    |
-| `GET /api/patterns`                           | `?chain=`                                  | `PatternWire[]` (candidate / active / rejected + score)                                                 |
-| `POST /api/patterns/mine`                     | `{ model? }`                               | `MineResponse` (`src/runtime/mineResponse.ts`); 403 prod, 429 per-IP bucket + budget, 409 run in flight |
-| `PUT /api/patterns/:id`                       | `{ active }`                               | `PatternWire`; 409 when the backtest bar is not met                                                     |
-| `GET /api/models`, `PUT /api/models/selected` | `{ model }`                                | `ModelsWire`; 403 in prod                                                                               |
+| method/path                                   | body / query                               | returns (`@arb/core/wire`)                                                                               |
+| --------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                             |                                            | `HealthWire`: feeds per chain, data source, env, llm                                                     |
+| `GET /api/config`                             |                                            | `PublicConfigWire`                                                                                       |
+| `GET` / `PUT /api/chain`                      | `{ chain }`                                | `ChainWire` (both chains always run; this is the view)                                                   |
+| `GET /api/prices`                             | `?chain=`                                  | `VenueQuoteWire[]` (every quote badged `source`)                                                         |
+| `GET /api/opportunities`                      | `?chain=`                                  | ranked `OpportunityViewWire[]` with fees + gate                                                          |
+| `GET /api/paper/state`                        | `?chain=`                                  | `PaperStateWire`                                                                                         |
+| `GET /api/paper/trades`                       | `?chain=&limit=` ≤ 1000                    | `PaperTradeWire[]`                                                                                       |
+| `PUT /api/paper/settings`                     | `{ notionalUsd?, minNetBps?, autoTrade? }` | `PaperSettingsWire`; `notionalUsd` must equal `NOTIONAL_USD` (quotes are priced for that size), else 400 |
+| `POST /api/paper/reset`                       | `{}`                                       | `PaperStateWire`                                                                                         |
+| `GET /api/signals`                            | `?chain=`                                  | `SignalsWire` (coefficients, OOS metrics, last pred)                                                     |
+| `GET /api/patterns`                           | `?chain=`                                  | `PatternWire[]` (candidate / active / rejected + score)                                                  |
+| `POST /api/patterns/mine`                     | `{ model? }`                               | `MineResponse` (`src/runtime/mineResponse.ts`); 403 prod, 429 per-IP bucket + budget, 409 run in flight  |
+| `PUT /api/patterns/:id`                       | `{ active }`                               | `PatternWire`; 409 when the backtest bar is not met                                                      |
+| `GET /api/models`, `PUT /api/models/selected` | `{ model }`                                | `ModelsWire`; 403 in prod                                                                                |
 
 Errors are `{ error: { code, message, issues? } }` with no stack traces; unknown routes 404, wrong
 methods 405 with `Allow`, bodies > 16 KiB 413, non-JSON bodies 415. Every response carries CSP,
@@ -52,8 +52,8 @@ that directory (root pinned, dotfiles ignored, SPA fallback to `index.html` for 
 
 Client sends `{ "type": "hello", "chain"?: "solana" | "ethereum" }` (any other message, invalid JSON
 or a binary frame closes the socket with 1003; more than 10 msg/s closes with 1008; frames > 64 KiB
-with 1009; no hello within 10 s or two missed pongs terminates). Server answers with a `snapshot`
-envelope and then streams `{ type, chain, ts, payload }` with `type ∈ quotes | opportunities`
+with 1009; no hello within 10 s closes with 1008; two missed pongs terminates). Server answers with
+a `snapshot` envelope and then streams `{ type, chain, ts, payload }` with `type ∈ quotes | opportunities`
 (once per tick) `| trade | paper_state | feed_status | signals | patterns | chain_changed`, all
 validated against `WsEnvelopeSchema` in tests. A client without a chain follows the active chain.
 

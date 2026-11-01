@@ -8,7 +8,12 @@ import { PatternRuleSchema } from './rules/schema.js';
 import type { Opportunity, PairStats, PaperState, PaperTrade, VenueBalance } from './types.js';
 import { ETHEREUM_VENUE_IDS, SOLANA_VENUE_IDS } from './venues.js';
 
-export const bigintString = z.string().regex(/^-?\d+$/, 'expected a decimal integer string');
+/** Longest decimal integer a wire bigint may carry: 2^256 has 78 digits, plus a sign and slack. */
+export const MAX_BIGINT_STRING_CHARS = 80;
+export const bigintString = z
+  .string()
+  .max(MAX_BIGINT_STRING_CHARS, 'integer string too long')
+  .regex(/^-?\d+$/, 'expected a decimal integer string');
 const finite = z.number().refine((v) => Number.isFinite(v), { message: 'must be a finite number' });
 
 export const ChainSchema = z.enum(['solana', 'ethereum']);

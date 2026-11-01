@@ -184,6 +184,8 @@ export const SOLANA_PROFILE: ChainProfile = {
     thetaPerSec: 0.02,
     spikeProbPerSec: 1 / 600,
     spikeMultiplier: 8,
+    // No tip in the simulator (the validated win/fail bands of session.test.ts are pinned to it);
+    // the live Solana adapter costs SOLANA_JITO_TIP_LAMPORTS on every DEX leg.
     jitoTipLamports: 0,
   },
   venues: {

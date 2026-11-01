@@ -25,7 +25,7 @@ import {
   uniswapV2RouterAbi,
   uniswapV3FactoryAbi,
 } from './abis.js';
-import { EthereumDexAdapter } from './adapter.js';
+import { ETHEREUM_TX_OVERHEAD_GAS, EthereumDexAdapter } from './adapter.js';
 import { USDC_ADDRESS, WETH_ADDRESS } from './addresses.js';
 import { assertUniswapV3Pool } from './boot.js';
 import { createEthereumClient } from './client.js';
@@ -259,8 +259,12 @@ describe('EthereumDexAdapter', () => {
     expect(uni?.sellPrice).toBeCloseTo(MID * 0.9995 * 0.9999, 3); // bigint truncation in the fake
     expect(uni?.fee.lpOrTakerBps).toBe(5);
     expect(uni?.fee.impactBps).toBeCloseTo(1, 3);
-    // network fee: QuoterV2 gasEstimate (118 000) × (base + tip) wei at the mid
-    const feeWei = 118_000n * (2_100_000_000n + 600_000_000n);
+    // network fee: QuoterV2 gasEstimate (118 000, the pool swap only) + the intrinsic/router
+    // overhead of a real swap transaction, × (base + tip) wei at the mid
+    const feeWei = (118_000n + BigInt(ETHEREUM_TX_OVERHEAD_GAS)) * (2_100_000_000n + 600_000_000n);
+    expect(118_000 + ETHEREUM_TX_OVERHEAD_GAS).toBeGreaterThan(
+      ETHEREUM_GAS_UNITS['uniswap-v3-500'],
+    );
     expect(uni?.fee.networkFeeUsd).toBeCloseTo((Number(feeWei) / 1e18) * uni!.mid, 9);
     const sushi = sink.latest('sushiswap-v2');
     expect(sushi?.fee.lpOrTakerBps).toBe(30);
@@ -285,6 +289,55 @@ describe('EthereumDexAdapter', () => {
     expect(sink.quotes.length).toBe(quotesBefore + 4);
     await adapter.stop();
     expect(sink.lastStatus()?.health).toBe('down');
+  });
+
+  it('reports a provider failure without the RPC URL path, where provider keys live (SECURITY §3.9)', async () => {
+    const clock = createFakeClock();
+    const node = createFakeNode();
+    let failFees = false;
+    // viem's HttpRequestError text: the full RPC URL (key included) and the request body.
+    const providerError = [
+      'HTTP request failed.',
+      '',
+      'Status: 429',
+      'URL: https://eth-mainnet.g.alchemy.com/v2/AbCdEf0123456789secretkey',
+      'Request body: {"method":"eth_feeHistory"}',
+      '',
+      'Details: Too Many Requests',
+    ].join('\n');
+    const client = createEthereumClient({
+      transport: custom({
+        request: (args: { method: string; params?: unknown }) =>
+          failFees && args.method === 'eth_feeHistory'
+            ? // -32600 is deterministic for viem (no transport retries): the adapter's own retry runs.
+              Promise.reject(Object.assign(new Error(providerError), { code: -32600 }))
+            : node.request(args),
+      }),
+    });
+    const adapter = new EthereumDexAdapter({
+      client,
+      notionalUsd: 1_000,
+      venues: ['uniswap-v3-500'],
+      pollMs: 12_000,
+      clock,
+      random: () => 0,
+    });
+    const sink = createRecordingSink();
+    await adapter.start(sink);
+    await clock.advanceAsync(10_000, 500);
+    await settle();
+    expect(sink.lastStatus()?.health).toBe('live');
+    failFees = true;
+    await clock.advanceAsync(24_000, 1_000);
+    await settle();
+    const status = sink.lastStatus();
+    expect(status?.health).toBe('down');
+    expect(status?.message).toContain('https://eth-mainnet.g.alchemy.com');
+    expect(status?.message).toContain('429');
+    expect(status?.message).not.toContain('secretkey');
+    expect(status?.message).not.toContain('/v2/');
+    expect(status?.message).not.toContain('\n');
+    await adapter.stop();
   });
 
   it('stays down with the boot error message when an invariant fails, then recovers', async () => {

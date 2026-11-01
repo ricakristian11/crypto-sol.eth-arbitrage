@@ -20,6 +20,7 @@ import {
   type FeedFallback,
   type FeedMode,
   type FeedSink,
+  type HealthThresholds,
   type Logger,
   type RandomFn,
   type TimerHandle,
@@ -107,6 +108,8 @@ interface AdapterState {
   restartTimer: TimerHandle | null;
   restarts: number;
   started: boolean;
+  /** Pending `start()` (initial or restart); stop() awaits it so a late start cannot leak a socket. */
+  starting: Promise<void> | null;
 }
 
 /**
@@ -131,6 +134,8 @@ export class FeedManager {
   private readonly adapters = new Map<string, AdapterState>();
   private fallbackAdapter: FeedAdapter | null = null;
   private fallbackRunning = false;
+  private fallbackStarting: Promise<void> | null = null;
+  private readonly fallbackAfterMs: number;
   private fees: NetworkFeeState | null = null;
   private checkTimer: TimerHandle | null = null;
   private running = false;
@@ -146,6 +151,7 @@ export class FeedManager {
     this.random = options.random ?? Math.random;
     this.staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
     this.downAfterMs = options.downAfterMs ?? this.staleAfterMs * 4;
+    this.fallbackAfterMs = options.fallbackAfterMs ?? DEFAULT_FALLBACK_AFTER_MS;
     if (this.staleAfterMs <= 0 || this.downAfterMs < this.staleAfterMs) {
       throw new FeedConfigError('staleAfterMs must be > 0 and ≤ downAfterMs');
     }
@@ -205,6 +211,7 @@ export class FeedManager {
         restartTimer: null,
         restarts: 0,
         started: false,
+        starting: null,
       });
       for (const venue of adapter.venues) {
         const state = this.venues.get(venue);
@@ -231,12 +238,16 @@ export class FeedManager {
         this.clock.clearTimeout(state.restartTimer);
         state.restartTimer = null;
       }
-      if (state.started) stops.push(this.safeStop(state.adapter));
+      // A start still pending stops its own adapter once it resolves (running is false by then).
+      if (state.starting !== null) stops.push(state.starting);
+      else if (state.started) stops.push(this.safeStop(state.adapter));
     }
-    if (this.fallbackRunning && this.fallbackAdapter !== null) {
+    if (this.fallbackStarting !== null) {
+      stops.push(this.fallbackStarting);
+    } else if (this.fallbackRunning && this.fallbackAdapter !== null) {
       stops.push(this.safeStop(this.fallbackAdapter));
-      this.fallbackRunning = false;
     }
+    this.fallbackRunning = false;
     await Promise.all(stops);
     this.adapters.clear();
   }
@@ -294,18 +305,34 @@ export class FeedManager {
     };
   }
 
-  private async startAdapter(state: AdapterState): Promise<void> {
-    if (!this.running) return;
+  private startAdapter(state: AdapterState): Promise<void> {
+    if (!this.running) return Promise.resolve();
+    const pending: Promise<void> = this.runStart(state).finally(() => {
+      if (state.starting === pending) state.starting = null;
+    });
+    state.starting = pending;
+    return pending;
+  }
+
+  private async runStart(state: AdapterState): Promise<void> {
     try {
       await state.adapter.start(this.sinkFor(state.adapter, false));
-      state.started = true;
-      state.restarts = 0;
     } catch (error) {
+      if (!this.running) return;
       state.down = true;
       state.message = errorMessage(error);
       this.logger.error({ adapter: state.adapter.id, err: state.message }, 'adapter start failed');
       this.scheduleRestart(state);
+      return;
     }
+    state.restarts = 0;
+    if (!this.running) {
+      // stop() ran while start() was pending (e.g. a CEX region probe): release the sink and any
+      // socket or poll loop the adapter opened, otherwise it would reconnect forever.
+      await this.safeStop(state.adapter);
+      return;
+    }
+    state.started = true;
   }
 
   private scheduleRestart(state: AdapterState): void {
@@ -398,14 +425,29 @@ export class FeedManager {
 
   // ---- health, fallback, aggregation ----
 
+  /**
+   * Manager defaults unless the adapter declares its own for the venue (a block-cadence DEX venue
+   * is not stale after 5 s); `down` is never below `stale`.
+   */
+  private thresholdsFor(adapter: FeedAdapter, venue: string): HealthThresholds {
+    const own = adapter.healthThresholds?.(venue);
+    if (own === undefined)
+      return { staleAfterMs: this.staleAfterMs, downAfterMs: this.downAfterMs };
+    return {
+      staleAfterMs: own.staleAfterMs,
+      downAfterMs: Math.max(own.staleAfterMs, own.downAfterMs),
+    };
+  }
+
   private healthFor(state: VenueState, now: number): FeedHealth {
     const adapter = this.adapters.get(state.adapterId);
     if (adapter === undefined) return 'down';
     if (state.lastTs === null) return 'down';
+    const { staleAfterMs, downAfterMs } = this.thresholdsFor(adapter.adapter, state.venue);
     const age = now - state.lastTs;
-    if (age > this.downAfterMs) return 'down';
-    if (adapter.down) return age <= this.staleAfterMs ? 'stale' : 'down';
-    return age <= this.staleAfterMs ? 'live' : 'stale';
+    if (age > downAfterMs) return 'down';
+    if (adapter.down) return age <= staleAfterMs ? 'stale' : 'down';
+    return age <= staleAfterMs ? 'live' : 'stale';
   }
 
   private refreshHealth(now: number): void {
@@ -433,15 +475,19 @@ export class FeedManager {
     this.refreshHealth(this.clock.now());
   }
 
+  /** Whether `state` has been down past the fallback grace period (per venue, not per manager). */
+  private pastGrace(state: VenueState, now: number): boolean {
+    return (
+      state.adapterId !== '' &&
+      this.healthFor(state, now) === 'down' &&
+      state.unhealthySince !== null &&
+      now - state.unhealthySince >= this.fallbackAfterMs
+    );
+  }
+
   private manageFallback(now: number): void {
     if (this.fallback !== 'simulated' || this.mode === 'simulated' || !this.running) return;
-    const needed = [...this.venues.values()].some(
-      (state) =>
-        state.adapterId !== '' &&
-        this.healthFor(state, now) === 'down' &&
-        state.unhealthySince !== null &&
-        now - state.unhealthySince >= (this.options.fallbackAfterMs ?? DEFAULT_FALLBACK_AFTER_MS),
-    );
+    const needed = [...this.venues.values()].some((state) => this.pastGrace(state, now));
     if (needed && !this.fallbackRunning) {
       this.fallbackRunning = true;
       const adapter = this.fallbackAdapter ?? this.createFallbackAdapter();
@@ -450,10 +496,32 @@ export class FeedManager {
         { chain: this.chain, env: this.env },
         'live venue down: simulated fallback on (badged)',
       );
-      adapter.start(this.sinkFor(adapter, true)).catch((error: unknown) => {
-        this.fallbackRunning = false;
-        this.logger.error({ err: errorMessage(error) }, 'fallback adapter failed to start');
-      });
+      const pending: Promise<void> = adapter
+        .start(this.sinkFor(adapter, true))
+        .then(async () => {
+          // stop() ran while the fallback was starting: do not leave its tick loop running.
+          if (!this.running) await this.safeStop(adapter);
+        })
+        .catch((error: unknown) => {
+          this.fallbackRunning = false;
+          this.logger.error({ err: errorMessage(error) }, 'fallback adapter failed to start');
+        })
+        .finally(() => {
+          if (this.fallbackStarting === pending) this.fallbackStarting = null;
+        });
+      this.fallbackStarting = pending;
+    } else if (
+      !needed &&
+      this.fallbackRunning &&
+      this.fallbackStarting === null &&
+      this.fallbackAdapter !== null
+    ) {
+      // Every live venue recovered (or is within its grace period): the simulator stops and the
+      // next outage waits the full grace period again instead of being substituted at once.
+      this.fallbackRunning = false;
+      for (const state of this.venues.values()) state.simulated = null;
+      this.logger.info({ chain: this.chain }, 'live venues recovered: simulated fallback off');
+      void this.safeStop(this.fallbackAdapter);
     }
   }
 
@@ -464,19 +532,26 @@ export class FeedManager {
   }
 
   private substitutionAllowed(state: VenueState): boolean {
+    const now = this.clock.now();
     return (
       this.fallback === 'simulated' &&
       this.fallbackRunning &&
       state.simulated !== null &&
-      this.clock.now() - state.simulated.ts <= this.staleAfterMs
+      now - state.simulated.ts <= this.staleAfterMs &&
+      this.pastGrace(state, now)
     );
   }
 
+  /**
+   * The live quote while the venue is not down, the simulated substitute when allowed, otherwise
+   * nothing: a venue without a current price has no quote to trade on, so a frozen leg can never be
+   * priced against itself (its status still carries `lastTs` and `health: 'down'`).
+   */
   private effectiveQuote(state: VenueState): VenueQuote | null {
     const health = this.healthFor(state, this.clock.now());
     if (health !== 'down') return state.quote;
     if (this.substitutionAllowed(state)) return state.simulated;
-    return state.quote;
+    return null;
   }
 
   private effectiveQuotes(): VenueQuote[] {

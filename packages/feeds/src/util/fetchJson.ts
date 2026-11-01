@@ -40,7 +40,8 @@ export function assertAllowedUrl(
   try {
     parsed = new URL(url);
   } catch {
-    throw new FeedUrlError(`invalid URL '${url}'`);
+    // The value is withheld on purpose: a malformed RPC URL may still carry a provider key.
+    throw new FeedUrlError('invalid URL');
   }
   if (!protocols.includes(parsed.protocol)) {
     throw new FeedUrlError(

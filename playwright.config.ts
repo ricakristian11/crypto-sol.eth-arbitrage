@@ -3,11 +3,20 @@ import { defineConfig } from '@playwright/test';
 const API_PORT = 8787;
 const WEB_PORT = 5173;
 
+/**
+ * Every spec drives one shared API process (simulated feeds, mock LLM, fixed seed) whose state is
+ * global (active chain, paper settings, selected model), so specs run serially in one worker.
+ * HISTORY_DIR / PATTERNS_FILE are empty (= off) so nothing is written under apps/api/data and every API
+ * start has a fresh pattern registry. Chromium comes from PLAYWRIGHT_BROWSERS_PATH (pre-installed
+ * revision); never run `playwright install`.
+ */
 export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
   expect: { timeout: 15_000 },
   retries: process.env.CI ? 1 : 0,
+  workers: 1,
+  fullyParallel: false,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: `http://127.0.0.1:${WEB_PORT}`,
@@ -15,7 +24,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `APP_ENV=dev FEEDS=simulated LLM_PROVIDER=mock PORT=${API_PORT} SIM_SEED=7 pnpm --filter @arb/api run start:dev`,
+      command: `APP_ENV=dev FEEDS=simulated LLM_PROVIDER=mock PORT=${API_PORT} SIM_SEED=7 HISTORY_DIR= PATTERNS_FILE= pnpm --filter @arb/api run start:dev`,
       url: `http://127.0.0.1:${API_PORT}/api/health`,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,

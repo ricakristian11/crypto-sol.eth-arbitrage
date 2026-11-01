@@ -216,12 +216,12 @@ describe('paper routes', () => {
     const put = await app.inject({
       method: 'PUT',
       url: '/api/paper/settings?chain=solana',
-      payload: { notionalUsd: 2_500, autoTrade: false },
+      payload: { notionalUsd: 1_000, minNetBps: 7, autoTrade: false },
     });
     expect(put.statusCode).toBe(200);
     expect(PaperSettingsWireSchema.parse(put.json())).toEqual({
-      notionalUsd: 2_500,
-      minNetBps: 5,
+      notionalUsd: 1_000,
+      minNetBps: 7,
       autoTrade: false,
     });
     expect(
@@ -233,6 +233,19 @@ describe('paper routes', () => {
         })
       ).statusCode,
     ).toBe(400);
+    // The notional is tied to the size the feeds quote for (NOTIONAL_USD): impact and slippage in
+    // every VenueQuote are computed for that size, so a different paper notional is rejected.
+    const resized = await app.inject({
+      method: 'PUT',
+      url: '/api/paper/settings',
+      payload: { notionalUsd: 2_500 },
+    });
+    expect(resized.statusCode).toBe(400);
+    expect(resized.json<ErrorBody>().error.message).toContain('quoted notional 1000');
+    expect(
+      PaperStateWireSchema.parse((await app.inject({ url: '/api/paper/state' })).json()).settings
+        .notionalUsd,
+    ).toBe(1_000);
     expect(
       (await app.inject({ method: 'PUT', url: '/api/paper/settings', payload: { minNetBps: -1 } }))
         .statusCode,
@@ -245,14 +258,14 @@ describe('paper routes', () => {
     const opps = OpportunityViewWireSchema.array().parse(
       (await app.inject({ url: '/api/opportunities' })).json(),
     );
-    expect(opps[0]?.notionalUsd).toBe(2_500);
+    expect(opps[0]?.notionalUsd).toBe(1_000);
 
     const reset = await app.inject({ method: 'POST', url: '/api/paper/reset', payload: {} });
     expect(reset.statusCode).toBe(200);
     const after = PaperStateWireSchema.parse(reset.json());
     expect(after.metrics.trades).toBe(0);
     expect(after.lastTrades).toEqual([]);
-    expect(after.settings.notionalUsd).toBe(2_500);
+    expect(after.settings.notionalUsd).toBe(1_000);
     expect(
       (await app.inject({ method: 'POST', url: '/api/paper/reset', payload: { x: 1 } })).statusCode,
     ).toBe(400);

@@ -8,11 +8,11 @@ services:
       dockerfile: infra/docker/Dockerfile
     image: arb:local
     ports:
-      - "8787:8787"
+      - '8787:8787'
     environment:
       APP_ENV: dev
       FEEDS: simulated
-      SIM_SEED: "42"
+      SIM_SEED: '42'
       LLM_PROVIDER: mock
       LOG_LEVEL: info
       ACTIVE_CHAIN: solana

@@ -321,7 +321,7 @@ export function SettingsForm({ chain, settings }: SettingsFormProps) {
   const store = useStore();
   const saving = useSelector((s) => s.pending.settings);
   const resetting = useSelector((s) => s.pending.reset);
-  const [notional, setNotional] = useState(String(settings.notionalUsd));
+  const notional = String(settings.notionalUsd);
   const [minNetBps, setMinNetBps] = useState(String(settings.minNetBps));
   const [autoTrade, setAutoTrade] = useState(settings.autoTrade);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -329,10 +329,9 @@ export function SettingsForm({ chain, settings }: SettingsFormProps) {
 
   // Follow server-side changes (another client, a reset) unless the user is mid-edit.
   useEffect(() => {
-    setNotional(String(settings.notionalUsd));
     setMinNetBps(String(settings.minNetBps));
     setAutoTrade(settings.autoTrade);
-  }, [settings.notionalUsd, settings.minNetBps, settings.autoTrade]);
+  }, [settings.minNetBps, settings.autoTrade]);
 
   useEffect(() => {
     setConfirmReset(false);
@@ -340,37 +339,32 @@ export function SettingsForm({ chain, settings }: SettingsFormProps) {
 
   const submit = (e: FormEvent): void => {
     e.preventDefault();
-    const n = Number(notional);
     const m = Number(minNetBps);
-    if (!Number.isFinite(n) || n <= 0 || n > 1_000_000) {
-      setIssue('Notional must be between $1 and $1,000,000.');
-      return;
-    }
     if (!Number.isFinite(m) || m < -1000 || m > 1000) {
       setIssue('Min net bps must be between -1000 and 1000.');
       return;
     }
     setIssue(null);
-    void savePaperSettings(store, chain, { notionalUsd: n, minNetBps: m, autoTrade });
+    // The notional is not sent: quotes are priced for NOTIONAL_USD and the API rejects any other size.
+    void savePaperSettings(store, chain, { minNetBps: m, autoTrade });
   };
 
   return (
     <form className="space-y-3" onSubmit={submit} noValidate data-testid="settings-form">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="flex flex-col gap-1 text-xs text-ink-2">
-          Notional (USD)
+        <label
+          className="flex flex-col gap-1 text-xs text-ink-2"
+          title="Fixed to the size every venue quote is priced for (NOTIONAL_USD); impact and slippage are not re-quoted for other sizes."
+        >
+          Notional (USD, quoted size)
           <input
             className="input"
             type="number"
             inputMode="decimal"
-            min={1}
-            max={1_000_000}
-            step="any"
             value={notional}
             data-testid="settings-notional"
-            onChange={(e) => {
-              setNotional(e.target.value);
-            }}
+            readOnly
+            disabled
           />
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-2">

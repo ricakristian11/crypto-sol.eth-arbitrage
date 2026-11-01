@@ -19,6 +19,7 @@ import {
   type Clock,
   type FeedAdapter,
   type FeedSink,
+  type HealthThresholds,
   type Logger,
   type RandomFn,
   type TimerHandle,
@@ -41,6 +42,15 @@ import { quoteSushi } from './sushi.js';
 export const ETHEREUM_DEX_ADAPTER_ID = 'ethereum-dex';
 export const DEFAULT_ETH_POLL_MS = ETHEREUM_BLOCK_TIME_MS;
 export const DEFAULT_ETH_RPC_RATE_PER_SEC = 5;
+/** Quotes arrive once per poll (block): stale after two missed polls, down after four (ARCHITECTURE §4). */
+export const ETH_STALE_POLLS = 2;
+export const ETH_DOWN_POLLS = 4;
+/**
+ * Gas a swap transaction spends outside `pool.swap`, which is all QuoterV2's `gasEstimate` covers
+ * (its callback reverts before tokenIn is pulled): the 21 000 intrinsic cost plus router entry,
+ * allowance check and `transferFrom`. The venue's `txUnits` stays a floor.
+ */
+export const ETHEREUM_TX_OVERHEAD_GAS = 21_000 + 30_000;
 
 export interface EthereumDexAdapterOptions {
   client: EthereumClient;
@@ -71,6 +81,7 @@ export class EthereumDexAdapter implements FeedAdapter {
   readonly kind = 'dex' as const;
   readonly venues: readonly EthereumDexVenue[];
   readonly stats = { ticks: 0, failures: 0, quotes: 0 };
+  private readonly thresholds: HealthThresholds;
   private readonly logger: Logger;
   private readonly clock: Clock;
   private readonly limiter: RateLimiter;
@@ -96,6 +107,15 @@ export class EthereumDexAdapter implements FeedAdapter {
     this.clock = options.clock ?? systemClock;
     this.limiter = options.limiter ?? new RateLimiter(DEFAULT_ETH_RPC_RATE_PER_SEC, 5, this.clock);
     this.pollMs = options.pollMs ?? DEFAULT_ETH_POLL_MS;
+    this.thresholds = {
+      staleAfterMs: ETH_STALE_POLLS * this.pollMs,
+      downAfterMs: ETH_DOWN_POLLS * this.pollMs,
+    };
+  }
+
+  /** Every venue of this adapter is re-quoted once per poll (block). */
+  healthThresholds(): HealthThresholds {
+    return { ...this.thresholds };
   }
 
   start(sink: FeedSink): Promise<void> {
@@ -232,8 +252,12 @@ export class EthereumDexAdapter implements FeedAdapter {
       ts: now,
       source: 'live',
     });
+    const gasUnits =
+      result.gasUnits === null
+        ? venue.txUnits
+        : Math.max(venue.txUnits, result.gasUnits + ETHEREUM_TX_OVERHEAD_GAS);
     const feeWei = ethereumNetworkFeeWei({
-      gasUnits: result.gasUnits ?? venue.txUnits,
+      gasUnits,
       baseFeePerGas: feeState.baseFeePerGasWei,
       priorityFeePerGas: feeState.priorityFeePerGasWei,
     });

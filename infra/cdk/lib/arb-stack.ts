@@ -175,7 +175,13 @@ export class ArbStack extends cdk.Stack {
       );
     }
 
-    const environment: Record<string, string> = { ...config.environment, CORS_ORIGIN: corsOrigin };
+    const environment: Record<string, string> = {
+      ...config.environment,
+      CORS_ORIGIN: corsOrigin,
+      // SECURITY.md §3.2/§3.4: trust X-Forwarded-For from the ALB (inside the VPC) only, so the
+      // per-IP WebSocket cap and the mining rate limit see the client, not the load balancer.
+      TRUST_PROXY: vpc.vpcCidrBlock,
+    };
     const secrets: Record<string, ecs.Secret> = {};
     if (options.rpcSecretArn !== undefined) {
       const rpcSecret = secretsmanager.Secret.fromSecretCompleteArn(

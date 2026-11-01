@@ -273,6 +273,18 @@ describe('every environment', () => {
     },
   );
 
+  it.each(APP_ENVS)(
+    '%s: TRUST_PROXY is the VPC CIDR so request.ip is the client behind the ALB, never `true`',
+    (env) => {
+      const environment = envMap(apiContainer(templateFor(env)));
+      const trustProxy: unknown = environment.TRUST_PROXY;
+      expect(trustProxy).toBeDefined();
+      expect(trustProxy).not.toBe('true');
+      // A new VPC resolves its CIDR at deploy time (Fn::GetAtt Vpc.CidrBlock).
+      expect(JSON.stringify(trustProxy)).toContain('CidrBlock');
+    },
+  );
+
   it.each(APP_ENVS)('%s: ALB 5xx-rate and unhealthy-host alarms exist', (env) => {
     const template = templateFor(env);
     template.hasResourceProperties('AWS::CloudWatch::Alarm', {

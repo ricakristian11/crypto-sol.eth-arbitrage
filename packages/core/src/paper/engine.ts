@@ -429,7 +429,11 @@ export class PaperEngine {
     };
   }
 
-  /** Clears balances, trades and pending executions; settings are kept. Re-seeds at the next observed mid. */
+  /**
+   * Clears balances, trades and pending executions; settings are kept. Re-seeds at the next
+   * observed mid. The trade counter is not reset: ids stay unique for the life of the process so
+   * the audit log and any client ledger merging by id never see two different trades share one.
+   */
   reset(): void {
     for (const v of this.venues) this.balances.set(v.id, { base: 0n, quote: 0n });
     this.seeded = false;
@@ -440,7 +444,6 @@ export class PaperEngine {
     this.inFlight = new Set<string>();
     this.reservedQuote = new Map<string, bigint>();
     this.reservedBase = new Map<string, bigint>();
-    this.counter = 0;
     this.curve = [];
     this.realizedPnl = 0;
     this.peakRealizedPnl = 0;
