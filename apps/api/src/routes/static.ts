@@ -11,7 +11,7 @@ export const STATIC_MAX_AGE_MS = 60_000;
 
 export async function registerStatic(app: FastifyInstance, root: string): Promise<void> {
   const stat = await fs.stat(root).catch(() => null);
-  if (stat === null || !stat.isDirectory()) {
+  if (!stat?.isDirectory()) {
     throw new Error(`WEB_DIST '${root}' is not a directory`);
   }
   await app.register(fastifyStatic, {

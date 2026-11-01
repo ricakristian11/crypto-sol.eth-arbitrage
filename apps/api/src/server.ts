@@ -6,6 +6,7 @@
 import fastifyCors from '@fastify/cors';
 import { systemClock, type Clock, type RandomFn } from '@arb/feeds';
 import fastify, {
+  LogController,
   type FastifyBaseLogger,
   type FastifyError,
   type FastifyInstance,
@@ -17,7 +18,7 @@ import type { AppLogger } from './logger.js';
 import { Orchestrator, type LlmLoader, type OrchestratorDeps } from './runtime/orchestrator.js';
 import { registerRoutes } from './routes/index.js';
 import { isSpaPath, registerStatic, sendIndex } from './routes/static.js';
-import { Hub, registerHub } from './ws/hub.js';
+import { registerHub, type Hub } from './ws/hub.js';
 
 /** SECURITY §3.4: no endpoint needs more than a few hundred bytes. */
 export const BODY_LIMIT_BYTES = 16 * 1024;
@@ -134,14 +135,17 @@ export async function buildServer(config: AppConfig, deps: ServerDeps): Promise<
     loggerInstance,
     trustProxy: config.trustProxy,
     bodyLimit: BODY_LIMIT_BYTES,
-    disableRequestLogging: true,
-    ignoreTrailingSlash: false,
-    caseSensitive: true,
+    // Requests are logged by the onResponse hook below (method/url/status only, SECURITY §3.9).
+    logController: new LogController({ disableRequestLogging: true }),
+    routerOptions: { ignoreTrailingSlash: false, caseSensitive: true },
   });
+  // JSON only: a text/plain body is answered 415 instead of reaching a route as a string.
+  app.removeContentTypeParser('text/plain');
 
-  // ---- route table for 405 answers ----
+  // ---- route table for 405 answers (wildcard routes such as the CORS preflight are not routes) ----
   const routes: { method: string; url: string }[] = [];
   app.addHook('onRoute', (route) => {
+    if (route.url.includes('*')) return;
     const methods = Array.isArray(route.method) ? route.method : [route.method];
     for (const method of methods) routes.push({ method, url: route.url });
   });
@@ -226,8 +230,9 @@ export async function buildServer(config: AppConfig, deps: ServerDeps): Promise<
   app.addHook('onReady', async () => {
     await orchestrator.start();
   });
+  // The hub closes its sockets in `preClose` (registered by registerHub) so the HTTP server can
+  // finish closing; the runtimes stop afterwards.
   app.addHook('onClose', async () => {
-    hub.close();
     await orchestrator.stop();
   });
   return app;

@@ -1,40 +1,9 @@
 /**
- * POST /api/patterns/mine response. The dashboard reads it defensively (`patterns`, `refusal`,
- * `trialsEvaluated`, `usage`, `model`); the schema here is the API-side contract and is asserted in tests.
+ * POST /api/patterns/mine response. The contract lives in `@arb/core/wire` (`MineResponseWireSchema`,
+ * ARCHITECTURE §6) like every other payload the API emits; this module keeps the strict variant the
+ * route tests assert against (no unknown keys may leave the orchestrator).
  */
-import { ChainSchema, PatternWireSchema } from '@arb/core';
-import { z } from 'zod';
+import { MineResponseWireSchema as WireSchema, type MineResponseWire } from '@arb/core';
 
-const finite = z.number().refine((v) => Number.isFinite(v), { error: 'must be a finite number' });
-
-export const MineResponseWireSchema = z.strictObject({
-  runId: z.string().min(1),
-  chain: ChainSchema,
-  provider: z.string().min(1),
-  model: z.string().min(1),
-  requestedModel: z.string().min(1),
-  effort: z.enum(['low', 'medium', 'high']),
-  ts: finite,
-  patterns: z.array(PatternWireSchema),
-  rejected: z.array(z.strictObject({ index: finite, reason: z.string() })),
-  dropped: finite,
-  refused: z
-    .strictObject({ category: z.string().nullable(), explanation: z.string().nullable() })
-    .nullable(),
-  /** Human-readable refusal text (null when the model answered). */
-  refusal: z.string().nullable(),
-  usage: z.strictObject({
-    inputTokens: finite,
-    outputTokens: finite,
-    cacheReadInputTokens: finite,
-    cacheCreationInputTokens: finite,
-    costUsd: finite,
-  }),
-  costUsd: finite,
-  spentTodayUsd: finite,
-  remainingTodayUsd: finite,
-  trialsEvaluated: finite,
-  notes: z.string().max(500),
-  servedByFallback: z.boolean(),
-});
-export type MineResponse = z.infer<typeof MineResponseWireSchema>;
+export const MineResponseWireSchema = WireSchema.strict();
+export type MineResponse = MineResponseWire;

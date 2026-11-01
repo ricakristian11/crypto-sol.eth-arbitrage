@@ -184,7 +184,7 @@ describe('market routes', () => {
 
   it('GET /api/signals reports the regression state', async () => {
     const { app, ticks } = await dev();
-    ticks(40);
+    ticks(150);
     const body = SignalsWireSchema.parse(
       (await app.inject({ url: '/api/signals?chain=solana' })).json(),
     );
@@ -260,7 +260,8 @@ describe('paper routes', () => {
 
   it('eventually settles paper trades on the simulated Solana feed', async () => {
     const { app, ticks } = await dev();
-    ticks(240);
+    // The regression needs 20 realised samples before it can pass anything (seed 7: ≈ 520 ticks).
+    ticks(600);
     const trades = PaperTradesWireSchema.parse(
       (await app.inject({ url: '/api/paper/trades' })).json(),
     );

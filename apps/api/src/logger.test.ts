@@ -21,7 +21,8 @@ describe('createLogger', () => {
       {
         ANTHROPIC_API_KEY: 'sk-ant-top',
         config: { ANTHROPIC_API_KEY: 'sk-ant-nested', JUPITER_API_KEY: 'jup-nested', apiKey: 'k' },
-        req: { headers: { authorization: 'Bearer abc', cookie: 'session=1', host: 'x' } },
+        req: { headers: { authorization: 'Bearer abc', cookie: 'session=1' } },
+        upstream: { headers: { authorization: 'Bearer def', cookie: 'session=2', host: 'x' } },
         token: 't0',
         nested: { secret: 's1', password: 'p1' },
       },
@@ -34,6 +35,8 @@ describe('createLogger', () => {
       'jup-nested',
       'Bearer abc',
       'session=1',
+      'Bearer def',
+      'session=2',
       't0',
       's1',
       'p1',

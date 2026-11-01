@@ -356,6 +356,16 @@ function crossChecks(raw: RawConfig, dataDir: string, cwd: string): string[] {
   return issues;
 }
 
+/**
+ * Cross-variable rules the feeds schema checks again (it is also used on its own); `crossChecks`
+ * already reported each of them under its variable name, so the duplicate is dropped.
+ */
+const FEEDS_ISSUES_COVERED_BY_CROSS_CHECKS: readonly RegExp[] = [
+  /^prod never substitutes data/,
+  /^mode simulated in prod/,
+  /^mode replay requires/,
+];
+
 export interface LoadConfigOptions {
   /** Base for relative paths (default `process.cwd()`). */
   cwd?: string;
@@ -407,7 +417,11 @@ export function loadConfig(source: EnvSource, options: LoadConfigOptions = {}): 
     ethereum: { rpcUrls: raw.ETH_RPC_URL, venues: raw.ETH_VENUES, pollMs: raw.ETH_POLL_MS },
   });
   if (!feedsParse.success) {
-    issues.push(...feedsParse.error.issues.map((i) => `feeds: ${issueText(i)}`));
+    issues.push(
+      ...feedsParse.error.issues
+        .filter((i) => !FEEDS_ISSUES_COVERED_BY_CROSS_CHECKS.some((re) => re.test(i.message)))
+        .map((i) => `feeds: ${issueText(i)}`),
+    );
   }
   if (issues.length > 0 || !feedsParse.success) throw new ConfigError(issues);
 

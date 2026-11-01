@@ -28,13 +28,15 @@ import {
   type TimerHandle,
   type TypedEmitter,
 } from '@arb/feeds';
+import type * as LlmNamespace from '@arb/llm';
 import { API_VERSION, ConfigError, type AppConfig, type LlmStatusWire } from '../config.js';
 import { HttpError } from '../errors.js';
 import { ChainRuntime, type TickResult } from './chainRuntime.js';
 import { PatternRegistry, patternToWire } from './patternRegistry.js';
 import type { MineResponse } from './mineResponse.js';
 
-export type LlmModule = typeof import('@arb/llm');
+/** Type-only view of the package: erased at compile time, so nothing is loaded by this line. */
+export type LlmModule = typeof LlmNamespace;
 export type LlmLoader = () => Promise<LlmModule>;
 
 /** The only place the package name appears as an import; replaced by a spy in tests. */

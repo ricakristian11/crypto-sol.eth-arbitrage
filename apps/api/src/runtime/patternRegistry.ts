@@ -217,7 +217,7 @@ export class PatternRegistry {
     const out: PatternEntry[] = [];
     for (const rule of rules) {
       const existing = this.entries.get(rule.id);
-      if (existing !== undefined && existing.chain === chain) {
+      if (existing?.chain === chain) {
         existing.source = { ...source };
         out.push(existing);
         continue;

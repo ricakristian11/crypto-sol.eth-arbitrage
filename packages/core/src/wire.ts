@@ -336,6 +336,44 @@ export const ModelsWireSchema = z.object({
 });
 export type ModelsWire = z.infer<typeof ModelsWireSchema>;
 
+/**
+ * POST /api/patterns/mine response (ARCHITECTURE §6). `patterns` are the run's proposals as the
+ * registry holds them (scored, candidate until the backtest bar is met); `refused` carries a
+ * safety-classifier decline; `usage`/`costUsd` come from the cost meter; `trialsEvaluated` counts
+ * every proposal ever scored on the chain.
+ */
+export const MineResponseWireSchema = z.object({
+  runId: z.string().min(1),
+  chain: ChainSchema,
+  provider: z.string().min(1),
+  model: z.string().min(1),
+  requestedModel: z.string().min(1),
+  effort: z.enum(['low', 'medium', 'high']),
+  ts: finite,
+  patterns: z.array(PatternWireSchema),
+  rejected: z.array(z.object({ index: finite, reason: z.string() })),
+  dropped: finite,
+  refused: z
+    .object({ category: z.string().nullable(), explanation: z.string().nullable() })
+    .nullable(),
+  /** Human-readable refusal text (null when the model answered). */
+  refusal: z.string().nullable(),
+  usage: z.object({
+    inputTokens: finite,
+    outputTokens: finite,
+    cacheReadInputTokens: finite,
+    cacheCreationInputTokens: finite,
+    costUsd: finite,
+  }),
+  costUsd: finite,
+  spentTodayUsd: finite,
+  remainingTodayUsd: finite,
+  trialsEvaluated: finite,
+  notes: z.string().max(500),
+  servedByFallback: z.boolean(),
+});
+export type MineResponseWire = z.infer<typeof MineResponseWireSchema>;
+
 const envelope = <T extends string, P extends z.ZodType>(type: T, payload: P) =>
   z.object({ type: z.literal(type), chain: ChainSchema, ts: finite, payload });
 

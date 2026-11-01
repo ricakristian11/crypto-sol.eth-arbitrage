@@ -33,15 +33,21 @@ const shutdown = (signal: string): void => {
     process.exit(1);
   }, SHUTDOWN_TIMEOUT_MS);
   timer.unref();
+  const exit = (code: number): void => {
+    // The dev logger writes through a worker (pino-pretty): flush before exiting or lines are lost.
+    logger.flush(() => {
+      process.exit(code);
+    });
+  };
   app
     .close()
     .then(() => {
       logger.info({}, 'shutdown complete');
-      process.exit(0);
+      exit(0);
     })
     .catch((error: unknown) => {
       logger.error({ err: error }, 'shutdown failed');
-      process.exit(1);
+      exit(1);
     });
 };
 process.on('SIGTERM', () => {

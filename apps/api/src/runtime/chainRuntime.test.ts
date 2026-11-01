@@ -21,9 +21,11 @@ describe('ChainRuntime', () => {
     const rt = server.orchestrator.runtime('solana');
     expect(rt.tickCount).toBe(1);
     expect(rt.history.size).toBe(1);
-    server.ticks(50);
-    expect(rt.tickCount).toBe(51);
-    expect(rt.history.size).toBe(51);
+    // Training samples need an opportunity above −10 bps net (core's trainMinNetBps) that is then
+    // re-priced after the chain latency; with seed 7 the first one lands after ≈ 80 ticks.
+    server.ticks(150);
+    expect(rt.tickCount).toBe(151);
+    expect(rt.history.size).toBe(151);
     expect(rt.signal.size).toBeGreaterThan(0);
     expect(rt.snapshots().length).toBe(rt.signal.size);
     const signals = rt.signals();
@@ -33,7 +35,7 @@ describe('ChainRuntime', () => {
     expect(state.markMidUsd).not.toBeNull();
     const digest = rt.digest();
     expect(digest.chain).toBe('solana');
-    expect(digest.windowSamples).toBe(51);
+    expect(digest.windowSamples).toBe(151);
     expect(digest.pairs.length).toBe(42);
   });
 

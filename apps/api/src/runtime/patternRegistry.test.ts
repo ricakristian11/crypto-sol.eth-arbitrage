@@ -43,7 +43,7 @@ function snapshot(i: number, spreadBps: number, realized: number): OpportunitySn
     sellVenue: 'raydium',
     ts: 1_700_000_000_000 + i * 1_000,
     notionalUsd: 1_000,
-    netBps: spreadBps - 20,
+    netBps: spreadBps - 5,
     networkFeeBps: 0.1,
     executionClass: 'inventory',
     features,
@@ -51,11 +51,15 @@ function snapshot(i: number, spreadBps: number, realized: number): OpportunitySn
   };
 }
 
-/** 30 winning samples with spread ≥ 50 and 30 losing ones with spread 10. */
+/**
+ * 30 winning samples with spread ≥ 50 (net 45+ bps, realised +25) and 30 losing ones with spread 10
+ * (net 5 bps, realised −30). Under the Solana execution model the winners score ≈ +11 bps each
+ * (p_fail capped at 0.55) and the losers ≈ −21, so a rule that fires on both loses on average.
+ */
 function snapshots(): OpportunitySnapshot[] {
   const out: OpportunitySnapshot[] = [];
   for (let i = 0; i < 30; i += 1) out.push(snapshot(i, 50 + i, 25));
-  for (let i = 30; i < 60; i += 1) out.push(snapshot(i, 10, -8));
+  for (let i = 30; i < 60; i += 1) out.push(snapshot(i, 10, -30));
   return out;
 }
 

@@ -21,6 +21,12 @@ function connect(url: string, options: WebSocket.ClientOptions = {}): Promise<We
   });
 }
 
+function rawToText(data: WebSocket.RawData): string {
+  if (Buffer.isBuffer(data)) return data.toString('utf8');
+  if (Array.isArray(data)) return Buffer.concat(data).toString('utf8');
+  return Buffer.from(data).toString('utf8');
+}
+
 function nextEnvelope(ws: WebSocket, type?: WsEnvelope['type']): Promise<WsEnvelope> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
@@ -28,7 +34,7 @@ function nextEnvelope(ws: WebSocket, type?: WsEnvelope['type']): Promise<WsEnvel
       5_000,
     );
     const onMessage = (data: WebSocket.RawData): void => {
-      const envelope = WsEnvelopeSchema.parse(JSON.parse(data.toString()));
+      const envelope = WsEnvelopeSchema.parse(JSON.parse(rawToText(data)));
       if (type !== undefined && envelope.type !== type) return;
       clearTimeout(timer);
       ws.off('message', onMessage);
@@ -108,10 +114,12 @@ describe('WebSocket hub', () => {
     await nextEnvelope(ws, 'snapshot');
     const types = new Set<string>();
     ws.on('message', (data: WebSocket.RawData) => {
-      types.add(WsEnvelopeSchema.parse(JSON.parse(data.toString())).type);
+      types.add(WsEnvelopeSchema.parse(JSON.parse(rawToText(data))).type);
     });
     const patternsP = nextEnvelope(ws, 'patterns');
-    server.ticks(120);
+    // Asynchronous ticks: the client must drain its socket between broadcasts, otherwise the hub
+    // (correctly) drops it as a slow consumer.
+    await server.clock.advanceAsync(150_000, 1_000);
     const mine = await server.app.inject({
       method: 'POST',
       url: '/api/patterns/mine',

@@ -33,6 +33,8 @@ export const WS_HELLO_TIMEOUT_MS = 10_000;
 export const WS_INBOUND_PER_SEC = 10;
 export const WS_INBOUND_BURST = 20;
 export const WS_MAX_BUFFERED_BYTES = 1024 * 1024;
+/** A client that has not completed the close handshake this long after shutdown is terminated. */
+export const WS_SHUTDOWN_GRACE_MS = 1_000;
 
 export const WS_CLOSE = {
   normal: 1000,
@@ -221,18 +223,26 @@ export class Hub {
     };
   }
 
-  /** Closes every socket (server shutdown) and detaches from the runtimes. */
+  /**
+   * Closes every socket (server shutdown) and detaches from the runtimes. Clients get a 1001 close
+   * frame; one that does not answer within the grace period is terminated so the HTTP server's own
+   * close (which waits for every connection to end) cannot hang on a stuck peer.
+   */
   close(): void {
     this.closed = true;
     for (const fn of this.unsubscribe) fn();
     this.unsubscribe.length = 0;
     for (const client of [...this.clients]) {
       this.clearTimers(client);
+      const socket = client.socket;
       try {
-        client.socket.close(WS_CLOSE.goingAway, 'server shutting down');
+        socket.close(WS_CLOSE.goingAway, 'server shutting down');
       } catch {
-        // already closed
+        socket.terminate();
       }
+      this.clock.setTimeout(() => {
+        socket.terminate();
+      }, WS_SHUTDOWN_GRACE_MS);
     }
     this.clients.clear();
     this.perIp.clear();
@@ -414,7 +424,11 @@ export class Hub {
   }
 }
 
-/** Registers `@fastify/websocket` and the `/ws` route; returns the hub for the server to close. */
+/**
+ * Registers `@fastify/websocket` and the `/ws` route. The hub closes its sockets in a `preClose`
+ * hook: Fastify closes the HTTP server before the `onClose` hooks run, and that close waits for
+ * every upgraded connection to end.
+ */
 export async function registerHub(app: FastifyInstance, options: HubOptions): Promise<Hub> {
   const hub = new Hub(options);
   await app.register(fastifyWebsocket, {
@@ -422,6 +436,10 @@ export async function registerHub(app: FastifyInstance, options: HubOptions): Pr
   });
   app.get(WS_PATH, { websocket: true }, (socket, request) => {
     hub.handleConnection(socket, request.ip);
+  });
+  app.addHook('preClose', (done) => {
+    hub.close();
+    done();
   });
   return hub;
 }
