@@ -280,6 +280,26 @@ WebSocket `/ws`: server → client envelopes `{ type, chain, ts, payload }` with
 `type ∈ snapshot | quotes | opportunities | trade | paper_state | feed_status | patterns | chain_changed | signals`.
 Clients send `{ type: 'hello', chain? }`. All payloads are typed in `@arb/core/wire` and validated with zod.
 
+As implemented (`apps/api`, verified against `@arb/core/wire`):
+* Response schemas: `HealthWire`, `PublicConfigWire`, `ChainWire`, `PricesWire`, `OpportunityViewWire[]`
+  (opportunity + fee breakdown + `breakevenBps` + `gate`), `PaperStateWire`, `PaperTradesWire`,
+  `PaperSettingsWire`, `SignalsWire`, `PatternWire[]`, `MineResponseWire` (`POST /api/patterns/mine`),
+  `ModelsWire`. Bodies, queries and params are parsed with the `.strict()` form of the wire schemas.
+* Errors are `{ error: { code, message, issues? } }` with no stack: 400 validation, 404 unknown route
+  (JSON), 405 with `Allow`, 413 above the 16 KiB body limit, 415 for non-JSON bodies, 500 `internal_error`.
+* `POST /api/patterns/mine`: 403 `llm_disabled` in prod before any other work, 429 per-IP token bucket
+  (burst 2, one token per 30 s, `Retry-After`) and 429 `budget_exceeded`, 409 while a run is in flight,
+  400 `unknown_model`, 502 `provider_error` / `invalid_model_output`. `GET /api/models` is 403 in prod too.
+* `PUT /api/patterns/:id {active}`: 409 `not_eligible` unless the backtest bar (`LLM_MIN_SAMPLES`,
+  positive average net bps) is met; manual deactivation sticks until re-activated.
+* Aggregate `source` in `/api/health` is `live | simulated | mixed | down`; a replayed file (`FEEDS=replay`)
+  is reported as `simulated` at the aggregate level while every quote and feed status keeps
+  `source: 'replay'`.
+* WS: a `hello` (re)targets the connection and is answered with a fresh `snapshot`; a client without a
+  chain follows the active chain (`chain_changed` goes to everyone). Close codes: 1003 invalid JSON,
+  wrong message or binary frame, 1008 more than 10 messages/s or no hello within 10 s, 1009 frame > 64 KiB,
+  1013 connection cap reached, 1001 on shutdown.
+
 ## 7. Dashboard (apps/web)
 
 React 19 + Vite + Tailwind. Single page:

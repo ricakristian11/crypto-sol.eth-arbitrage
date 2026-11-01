@@ -1,0 +1,89 @@
+[
+  {
+    "channel": "subscriptions",
+    "client_id": "",
+    "timestamp": "2026-10-30T14:21:06.512345678Z",
+    "sequence_num": 0,
+    "events": [{ "subscriptions": { "ticker": ["SOL-USD", "ETH-USD"] } }]
+  },
+  {
+    "channel": "ticker",
+    "client_id": "",
+    "timestamp": "2026-10-30T14:21:07.123456789Z",
+    "sequence_num": 1,
+    "events": [
+      {
+        "type": "snapshot",
+        "tickers": [
+          {
+            "type": "ticker",
+            "product_id": "SOL-USD",
+            "price": "151.20",
+            "volume_24_h": "1234567.89",
+            "low_24_h": "148.00",
+            "high_24_h": "153.10",
+            "low_52_w": "80.00",
+            "high_52_w": "295.00",
+            "price_percent_chg_24_h": "1.25",
+            "best_bid": "151.19",
+            "best_bid_quantity": "25.5",
+            "best_ask": "151.21",
+            "best_ask_quantity": "30.1"
+          },
+          {
+            "type": "ticker",
+            "product_id": "ETH-USD",
+            "price": "3011.98",
+            "volume_24_h": "98765.43",
+            "low_24_h": "2980.00",
+            "high_24_h": "3050.00",
+            "low_52_w": "1500.00",
+            "high_52_w": "4100.00",
+            "price_percent_chg_24_h": "0.75",
+            "best_bid": "3011.90",
+            "best_bid_quantity": "3.2",
+            "best_ask": "3012.05",
+            "best_ask_quantity": "1.9"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "channel": "ticker",
+    "client_id": "",
+    "timestamp": "2026-10-30T14:21:08.001234567Z",
+    "sequence_num": 2,
+    "events": [
+      {
+        "type": "update",
+        "tickers": [
+          {
+            "type": "ticker",
+            "product_id": "SOL-USD",
+            "price": "151.22",
+            "volume_24_h": "1234600.00",
+            "low_24_h": "148.00",
+            "high_24_h": "153.10",
+            "low_52_w": "80.00",
+            "high_52_w": "295.00",
+            "price_percent_chg_24_h": "1.26",
+            "best_bid": "151.21",
+            "best_bid_quantity": "12.0",
+            "best_ask": "151.23",
+            "best_ask_quantity": "8.4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "channel": "heartbeats",
+    "client_id": "",
+    "timestamp": "2026-10-30T14:21:08.500000000Z",
+    "sequence_num": 3,
+    "events": [
+      { "current_time": "2026-10-30 14:21:08.5 +0000 UTC m=+2.5", "heartbeat_counter": "7" }
+    ]
+  }
+]

@@ -104,73 +104,73 @@ The later full-code scan verifies each item against `packages/feeds`, `packages/
 `apps/web` and `infra/cdk`. Tick an item only with a file reference next to it.
 
 ### 3.1 SSRF and outbound connections
-- [ ] RPC and exchange URLs are read only from env (`SOLANA_RPC_URL`, `ETH_RPC_URL`, optional `*_WS_URL`) and validated at boot with zod: `https:`/`wss:` required outside dev, host must match an allow-list or be a private address only in prod. Comma-separated lists are split and validated per entry.
-- [ ] No REST or WS endpoint accepts a URL, hostname, venue endpoint or "custom RPC" from a client. Venue → URL mapping lives in `packages/feeds/src/registry.ts` and is not writable at runtime.
-- [ ] `JUPITER_API_KEY` and friends are sent only to the documented host (`api.jup.ag`), never to a host derived from data.
-- [ ] Every outbound call uses `withRetry` + `RateLimiter` (`packages/feeds/src/util/*`) and a timeout; a test covers each adapter without network.
+- [ ] RPC and exchange URLs are read only from env (`SOLANA_RPC_URL`, `ETH_RPC_URL`, optional `*_WS_URL`) and validated at boot with zod: `https:`/`wss:` required outside dev, host must match an allow-list or be a private address only in prod. Comma-separated lists are split and validated per entry. (partial: scheme (`https:` outside dev) and userinfo checks in packages/feeds/src/registry.ts `checkUrl` and apps/api/src/config.ts; no host allow-list / private-address check in prod yet)
+- [x] No REST or WS endpoint accepts a URL, hostname, venue endpoint or "custom RPC" from a client. Venue → URL mapping lives in `packages/feeds/src/registry.ts` and is not writable at runtime. (apps/api/src/routes/*.ts: strict zod bodies/queries only; packages/feeds/src/registry.ts)
+- [x] `JUPITER_API_KEY` and friends are sent only to the documented host (`api.jup.ag`), never to a host derived from data. (packages/feeds/src/dex/solana/jupiter.ts `get()`: the header is attached only when the host is `api.jup.ag`)
+- [x] Every outbound call uses `withRetry` + `RateLimiter` (`packages/feeds/src/util/*`) and a timeout; a test covers each adapter without network. (packages/feeds/src/util/{retry,rateLimiter,fetchJson,reconnectingWebSocket}.ts used by cex/*.ts, dex/solana/{jupiter,discovery,onchain}.ts, dex/ethereum/{adapter,client}.ts; each adapter has a *.test.ts with fake fetch/sockets)
 
 ### 3.2 WebSocket server (`/ws`)
-- [ ] `@fastify/websocket` configured with `maxPayload` ≤ 64 KiB and `perMessageDeflate: false`.
-- [ ] A global connection cap (default 100) and a per-IP cap (default 5) measured from `request.ip` with `trustProxy` set only to the ALB range.
-- [ ] Per-connection inbound rate limit (e.g. 10 messages/s); excess → close `1008`.
-- [ ] Heartbeat: server pings every 30 s, terminates sockets that miss two pongs; idle timeout for sockets that never send `hello`.
-- [ ] Every inbound message is `JSON.parse`d inside try/catch and validated with the zod `ClientMessage` schema; invalid → close `1003` (unsupported data), never throw.
-- [ ] Broadcast payloads are built once per tick (`JSON.stringify` once), not per client.
-- [ ] Outbound queue per client is bounded (`socket.bufferedAmount` check; drop slow consumers).
+- [x] `@fastify/websocket` configured with `maxPayload` ≤ 64 KiB and `perMessageDeflate: false`. (apps/api/src/ws/hub.ts `registerHub`: 64 KiB, `perMessageDeflate: false`)
+- [x] A global connection cap (default 100) and a per-IP cap (default 5) measured from `request.ip` with `trustProxy` set only to the ALB range. (apps/api/src/ws/hub.ts `handleConnection`, `WS_MAX_CONNECTIONS*` in apps/api/src/config.ts, `TRUST_PROXY` CIDR list)
+- [x] Per-connection inbound rate limit (e.g. 10 messages/s); excess → close `1008`. (apps/api/src/ws/hub.ts `takeToken` (10/s, burst 20) → 1008)
+- [x] Heartbeat: server pings every 30 s, terminates sockets that miss two pongs; idle timeout for sockets that never send `hello`. (apps/api/src/ws/hub.ts `beat`, `WS_HELLO_TIMEOUT_MS`)
+- [x] Every inbound message is `JSON.parse`d inside try/catch and validated with the zod `ClientMessage` schema; invalid → close `1003` (unsupported data), never throw. (apps/api/src/ws/hub.ts `onMessage`: `safeJsonParse` + `ClientMessageSchema.strict()` → 1003)
+- [x] Broadcast payloads are built once per tick (`JSON.stringify` once), not per client. (apps/api/src/ws/hub.ts `broadcast`)
+- [x] Outbound queue per client is bounded (`socket.bufferedAmount` check; drop slow consumers). (apps/api/src/ws/hub.ts `send`: `bufferedAmount` > 1 MiB terminates)
 
 ### 3.3 WebSocket clients (CEX adapters in `packages/feeds`)
-- [ ] `ws` client created with `maxPayload` (1 MiB) and `handshakeTimeout`.
-- [ ] Every frame parsed through a zod schema; unexpected shape → counted and ignored, never thrown into the event loop.
-- [ ] Heartbeat watchdog and full-jitter backoff as described in `docs/ARCHITECTURE.md` §4; reconnect storms capped.
-- [ ] Prices arrive as strings or numbers from the exchange; converted with explicit `Number()`/`parseUnits` and range-checked (finite, > 0) before use.
+- [x] `ws` client created with `maxPayload` (1 MiB) and `handshakeTimeout`. (packages/feeds/src/util/reconnectingWebSocket.ts `connect`)
+- [x] Every frame parsed through a zod schema; unexpected shape → counted and ignored, never thrown into the event loop. (packages/feeds/src/cex/{binance,coinbase,kraken}.ts schemas, cex/common.ts `handleMessage` counts `parseErrors`)
+- [x] Heartbeat watchdog and full-jitter backoff as described in `docs/ARCHITECTURE.md` §4; reconnect storms capped. (packages/feeds/src/util/reconnectingWebSocket.ts, util/retry.ts `fullJitterDelayMs` capped at `backoffCapMs`)
+- [x] Prices arrive as strings or numbers from the exchange; converted with explicit `Number()`/`parseUnits` and range-checked (finite, > 0) before use. (packages/feeds/src/util/numbers.ts `toPositiveNumber`, used by every CEX parser; core `quoteFromCexTick` rejects invalid levels)
 
 ### 3.4 HTTP (Fastify)
-- [ ] `@fastify/cors` origin comes from `CORS_ORIGIN` only; `*` is rejected by the env schema when `APP_ENV !== 'dev'`.
-- [ ] Security headers on every response: `Content-Security-Policy` (self + `connect-src` for the API/WS origin), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Permissions-Policy` minimal, `Strict-Transport-Security` behind the ALB. (A small `onSend` hook or `@fastify/helmet`; if a plugin is added, pin it exactly.)
-- [ ] `bodyLimit` ≤ 16 KiB on the Fastify instance (no endpoint needs more).
-- [ ] Every body and query is validated with zod (`safeParse`, `.strict()`), 400 on failure with the zod issue list only.
-- [ ] Unknown routes return JSON 404; wrong methods return 405 with `Allow`; the global error handler logs the full error server-side and returns `{ error: { code, message } }` without stack traces or internal paths (`NODE_ENV=production` already suppresses Fastify's default stack, but set the handler explicitly).
-- [ ] `trustProxy` is set to the ALB/VPC CIDR, not `true`.
-- [ ] `PUT /api/paper/settings` bounds: `notionalUsd` ∈ [1, 1e6], `minNetBps` ∈ [0, 1e4]; `GET /api/paper/trades?limit=` capped (≤ 1000).
-- [ ] Request logging excludes headers (`authorization`, cookies) and bodies.
+- [x] `@fastify/cors` origin comes from `CORS_ORIGIN` only; `*` is rejected by the env schema when `APP_ENV !== 'dev'`. (apps/api/src/config.ts `crossChecks`, apps/api/src/server.ts)
+- [x] Security headers on every response: `Content-Security-Policy` (self + `connect-src` for the API/WS origin), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Permissions-Policy` minimal, `Strict-Transport-Security` behind the ALB. (A small `onSend` hook or `@fastify/helmet`; if a plugin is added, pin it exactly.) (apps/api/src/server.ts `SECURITY_HEADERS` onSend hook, HSTS outside dev)
+- [x] `bodyLimit` ≤ 16 KiB on the Fastify instance (no endpoint needs more). (apps/api/src/server.ts `BODY_LIMIT_BYTES`)
+- [x] Every body and query is validated with zod (`safeParse`, `.strict()`), 400 on failure with the zod issue list only. (apps/api/src/routes/validate.ts, `.strict()` schemas in every route module)
+- [x] Unknown routes return JSON 404; wrong methods return 405 with `Allow`; the global error handler logs the full error server-side and returns `{ error: { code, message } }` without stack traces or internal paths (`NODE_ENV=production` already suppresses Fastify's default stack, but set the handler explicitly). (apps/api/src/server.ts `setNotFoundHandler`/`setErrorHandler`)
+- [x] `trustProxy` is set to the ALB/VPC CIDR, not `true`. (apps/api/src/config.ts `TRUST_PROXY` (CIDR list or false))
+- [x] `PUT /api/paper/settings` bounds: `notionalUsd` ∈ [1, 1e6], `minNetBps` ∈ [0, 1e4]; `GET /api/paper/trades?limit=` capped (≤ 1000). (apps/api/src/routes/paper.ts `SettingsBodySchema`, `MAX_TRADES_LIMIT`)
+- [x] Request logging excludes headers (`authorization`, cookies) and bodies. (apps/api/src/logger.ts `req` serializer, server.ts onResponse hook)
 
 ### 3.5 Rule DSL and LLM output
-- [ ] The zod schema for `PatternRule` enforces depth ≤ 3 and ≤ 8 conditions **inside the schema** (`superRefine` counting nodes) so an oversized rule is rejected before `evaluateRule` ever runs.
-- [ ] `evaluateRule` is depth-bounded (explicit depth parameter, throws `RuleTooDeep`) even though the schema already caps it; defence in depth.
-- [ ] Numeric fields have bounds (`value` finite, `minNetBps`, `maxNotionalUsd`, `expectedEdgeBps`, `confidence ∈ [0,1]`); strings (`id`, `name`, `hypothesis`) have max lengths (64 / 80 / 500).
-- [ ] `FeatureName` is a `z.enum` built from the closed list; the LLM cannot reference anything else.
-- [ ] Rule ids are generated server-side (not taken from model output) so they cannot collide with or overwrite existing rules.
-- [ ] `stop_reason === 'refusal'` and `'max_tokens'` paths tested; a non-JSON or schema-invalid response yields zero rules and a logged event, never an exception to the client.
+- [x] The zod schema for `PatternRule` enforces depth ≤ 3 and ≤ 8 conditions **inside the schema** (`superRefine` counting nodes) so an oversized rule is rejected before `evaluateRule` ever runs. (packages/core/src/rules/schema.ts `capRule` superRefine, unrolled `ExprSchema`)
+- [ ] `evaluateRule` is depth-bounded (explicit depth parameter, throws `RuleTooDeep`) even though the schema already caps it; defence in depth. (not implemented: packages/core/src/rules/evaluate.ts recurses without a depth parameter; only the schema caps depth)
+- [x] Numeric fields have bounds (`value` finite, `minNetBps`, `maxNotionalUsd`, `expectedEdgeBps`, `confidence ∈ [0,1]`); strings (`id`, `name`, `hypothesis`) have max lengths (64 / 80 / 500). (packages/core/src/rules/schema.ts `ruleBody` (hypothesis ≤ 400))
+- [x] `FeatureName` is a `z.enum` built from the closed list; the LLM cannot reference anything else. (packages/core/src/rules/schema.ts, packages/llm/src/schema.ts `LlmCondSchema`)
+- [x] Rule ids are generated server-side (not taken from model output) so they cannot collide with or overwrite existing rules. (packages/llm/src/schema.ts: `LlmPatternSchema` has no id, `normalizeRule` assigns it)
+- [x] `stop_reason === 'refusal'` and `'max_tokens'` paths tested; a non-JSON or schema-invalid response yields zero rules and a logged event, never an exception to the client. (packages/llm/src/providers/anthropic.ts + anthropic.test.ts; the API answers 502 `invalid_model_output` / 200 with `refused` and no stack, apps/api/src/runtime/orchestrator.ts `mapLlmError`)
 
 ### 3.6 Prompt injection via market data
-- [ ] `buildDigest()` emits only numbers, booleans and values from closed enums (`Chain`, `VenueId`, `FeatureName`). No free-text field from any external payload (exchange symbol names, pool labels, error messages) reaches the prompt.
-- [ ] Venue labels in the digest come from `packages/core/src/venues.ts`, not from feed messages.
-- [ ] Model output is never echoed into a later prompt, a log at `info` or above, or the UI without passing the schema; `hypothesis` is rendered as text (React escapes it), never as HTML or Markdown-with-HTML.
-- [ ] The system prompt is a constant in `packages/llm/src/prompt.ts` with no interpolation.
+- [x] `buildDigest()` emits only numbers, booleans and values from closed enums (`Chain`, `VenueId`, `FeatureName`). No free-text field from any external payload (exchange symbol names, pool labels, error messages) reaches the prompt. (packages/core/src/digest.ts + `MarketDigestSchema`; packages/llm/src/prompt.test.ts asserts registry enums only)
+- [x] Venue labels in the digest come from `packages/core/src/venues.ts`, not from feed messages. (packages/llm/src/prompt.ts `venueLines` uses core `venuesForChain`)
+- [x] Model output is never echoed into a later prompt, a log at `info` or above, or the UI without passing the schema; `hypothesis` is rendered as text (React escapes it), never as HTML or Markdown-with-HTML. (packages/llm/src/miner.ts and providers/anthropic.ts log counts/categories only; apps/web renders `hypothesis` as text (no innerHTML))
+- [x] The system prompt is a constant in `packages/llm/src/prompt.ts` with no interpolation. (`buildSystemPrompt` interpolates in-repo constants only; prompt.test.ts asserts it is stable and id/timestamp-free)
 
 ### 3.7 Cost abuse
-- [ ] `LLM_DAILY_BUDGET_USD` enforced server-side in `packages/llm/src/cost.ts` before each request (projected cost from `max_tokens` + cached input) and after (actual usage). Over budget → 429 from `POST /api/patterns/mine`.
-- [ ] `POST /api/patterns/mine` rate-limited (e.g. 1 request / 60 s globally, 1 in flight) and returns 403 in prod before any other work.
-- [ ] `LLM_MINE_INTERVAL_MIN` periodic mining respects the same budget and is off by default.
-- [ ] `PUT /api/models/selected` accepts only ids from the allow-list in `packages/llm/src/models.ts`.
-- [ ] `max_tokens` is a constant sized for K rules, not derived from a request.
+- [x] `LLM_DAILY_BUDGET_USD` enforced server-side in `packages/llm/src/cost.ts` before each request (projected cost from `max_tokens` + cached input) and after (actual usage). Over budget → 429 from `POST /api/patterns/mine`. (packages/llm/src/cost.ts `ensureBudget`/`record`, providers/anthropic.ts projection; apps/api/src/runtime/orchestrator.ts maps `BudgetExceededError` → 429)
+- [x] `POST /api/patterns/mine` rate-limited (e.g. 1 request / 60 s globally, 1 in flight) and returns 403 in prod before any other work. (apps/api/src/routes/patterns.ts: 403 first, per-IP token bucket (burst 2, 1/30 s) → 429, `MinerBusyError` → 409)
+- [x] `LLM_MINE_INTERVAL_MIN` periodic mining respects the same budget and is off by default. (apps/api/src/runtime/orchestrator.ts `minePeriodic` goes through the same miner/cost meter; default 0)
+- [x] `PUT /api/models/selected` accepts only ids from the allow-list in `packages/llm/src/models.ts`. (apps/api/src/runtime/orchestrator.ts `selectModel` → `isAllowedModel`)
+- [x] `max_tokens` is a constant sized for K rules, not derived from a request. (packages/llm/src/providers/anthropic.ts `MAX_OUTPUT_TOKENS`)
 
 ### 3.8 Prototype pollution, ReDoS, parsing
-- [ ] No `Object.assign`/spread/deep-merge of untrusted objects into config or state; parse with `JSON.parse` then zod `.strict()`; use `Object.create(null)` or `Map` for keyed stores indexed by external strings (venue ids are internal, but pattern ids and query keys are not).
-- [ ] No `new RegExp(` with any non-literal argument anywhere (lint rule `require-unicode-regexp` optional; grep enforced by the scan).
-- [ ] Feed payloads are parsed by zod schemas, not by regex; symbol matching uses `===` against registry constants.
-- [ ] `secure-json-parse` (already a Fastify dependency) or an explicit `__proto__` check is used for any JSON that is parsed outside Fastify's body parser (WS messages, replay files, pattern store).
+- [x] No `Object.assign`/spread/deep-merge of untrusted objects into config or state; parse with `JSON.parse` then zod `.strict()`; use `Object.create(null)` or `Map` for keyed stores indexed by external strings (venue ids are internal, but pattern ids and query keys are not). (no `Object.assign` in feeds/llm/api; `Map` stores in apps/api/src/runtime/{patternRegistry,tokenBucket}.ts and ws/hub.ts)
+- [x] No `new RegExp(` with any non-literal argument anywhere (lint rule `require-unicode-regexp` optional; grep enforced by the scan). (grep over packages/feeds, packages/llm, apps/api: none)
+- [x] Feed payloads are parsed by zod schemas, not by regex; symbol matching uses `===` against registry constants. (packages/feeds/src/cex/*.ts, dex/solana/{jupiter,discovery}.ts schemas; symbols matched against constants)
+- [x] `secure-json-parse` (already a Fastify dependency) or an explicit `__proto__` check is used for any JSON that is parsed outside Fastify's body parser (WS messages, replay files, pattern store). (packages/feeds/src/util/json.ts `safeJsonParse`, used by ws/hub.ts, runtime/patternRegistry.ts, replay/jsonl.ts, util/fetchJson.ts)
 
 ### 3.9 Log hygiene
-- [ ] pino `redact` configured with at least `['req.headers.authorization', 'req.headers.cookie', '*.apiKey', '*.api_key', '*.ANTHROPIC_API_KEY', '*.JUPITER_API_KEY', '*.password', '*.secret', '*.token']` and `censor: '[redacted]'`.
-- [ ] The parsed env object is never logged; boot logs print only `APP_ENV`, `FEEDS`, `GATE_MODE`, `LLM_PROVIDER`, `LLM_MODEL` and whether a key is *present* (boolean).
-- [ ] RPC URLs are logged with userinfo and query string stripped (provider keys often live there).
-- [ ] Error objects from the Anthropic SDK are logged by `status`, `error.type` and request id, not by dumping the request.
+- [x] pino `redact` configured with at least `['req.headers.authorization', 'req.headers.cookie', '*.apiKey', '*.api_key', '*.ANTHROPIC_API_KEY', '*.JUPITER_API_KEY', '*.password', '*.secret', '*.token']` and `censor: '[redacted]'`. (apps/api/src/logger.ts `REDACT_PATHS`, `REDACT_CENSOR`)
+- [x] The parsed env object is never logged; boot logs print only `APP_ENV`, `FEEDS`, `GATE_MODE`, `LLM_PROVIDER`, `LLM_MODEL` and whether a key is *present* (boolean). (apps/api/src/config.ts `bootSummary` (booleans for key presence), apps/api/src/main.ts)
+- [x] RPC URLs are logged with userinfo and query string stripped (provider keys often live there). (RPC URLs are never logged; userinfo is rejected at boot (apps/api/src/config.ts, packages/feeds/src/registry.ts `checkUrl`); only exchange `wss:` URLs appear in packages/feeds/src/util/reconnectingWebSocket.ts logs)
+- [x] Error objects from the Anthropic SDK are logged by `status`, `error.type` and request id, not by dumping the request. (packages/llm/src/providers/anthropic.ts `mapSdkError`, logged with kind/status/type/requestId)
 
 ### 3.10 Static files
-- [ ] `@fastify/static` registered with `root: WEB_DIST` (absolute, resolved once at boot), `prefix: '/'`, `wildcard: false` or an explicit SPA fallback that serves `index.html` only for `GET` paths without a file extension, `serveDotFiles: false`, `index: ['index.html']`.
-- [ ] No route builds a filesystem path from request input other than through `@fastify/static`.
-- [ ] `HISTORY_DIR` and `REPLAY_FILE` come from env only, are resolved with `path.resolve` and must stay inside the configured data root.
+- [x] `@fastify/static` registered with `root: WEB_DIST` (absolute, resolved once at boot), `prefix: '/'`, `wildcard: false` or an explicit SPA fallback that serves `index.html` only for `GET` paths without a file extension, `serveDotFiles: false`, `index: ['index.html']`. (apps/api/src/routes/static.ts `registerStatic`, `isSpaPath`)
+- [x] No route builds a filesystem path from request input other than through `@fastify/static`. (apps/api/src/routes/static.ts `sendIndex` serves only `index.html`)
+- [x] `HISTORY_DIR` and `REPLAY_FILE` come from env only, are resolved with `path.resolve` and must stay inside the configured data root. (apps/api/src/config.ts `crossChecks` `insideRoot`, packages/feeds HistoryRecorder/ReplayAdapter `root`)
 
 ### 3.11 Supply chain
 - [ ] CI (when added under `.github/workflows`) runs `pnpm install --frozen-lockfile`, `pnpm audit --prod --audit-level=moderate`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and the secrets sweep from §6.
@@ -191,16 +191,16 @@ The later full-code scan verifies each item against `packages/feeds`, `packages/
 ### 3.13 Container hardening
 - [ ] compose and ECS: `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, `read_only: true` + `tmpfs: /tmp`, memory and PID limits.
 - [ ] compose publishes the port on loopback for local runs (`127.0.0.1:8787:8787`) because dev uses `CORS_ORIGIN=*`.
-- [ ] Node runtime flags: evaluate `--disallow-code-generation-from-strings`. It blocks `eval`/`new Function` at runtime, but Fastify's `ajv` and `fast-json-stringify` compile route schemas with `new Function`; it is only safe if the API passes no `schema` objects to Fastify (zod-only validation, `serializerOpts` untouched). Decide, document, and test the chosen configuration in the API's boot test.
+- [x] Node runtime flags: evaluate `--disallow-code-generation-from-strings`. It blocks `eval`/`new Function` at runtime, but Fastify's `ajv` and `fast-json-stringify` compile route schemas with `new Function`; it is only safe if the API passes no `schema` objects to Fastify (zod-only validation, `serializerOpts` untouched). Decide, document, and test the chosen configuration in the API's boot test. (decided against: find-my-way compiles param objects with `new Function`; documented in apps/api/README.md and apps/api/src/main.test.ts boot test)
 - [ ] `node --max-old-space-size` sized to the task memory so a leak crashes fast instead of swapping.
 
 ### 3.14 Tests that prove the above (no network)
-- [ ] WS: oversized frame → close; invalid JSON → close; > per-IP cap → refused; heartbeat miss → terminate.
-- [ ] HTTP: body > limit → 413; unknown field in body → 400; `..` path → 404; 404/405 shapes; error handler hides stack.
-- [ ] Rules: depth 4 and 9 conditions rejected by the schema; evaluator refuses depth > cap even if called directly.
-- [ ] LLM: refusal, `max_tokens`, invalid JSON, over-budget, prod-disabled, injected text in a venue label never reaches the prompt.
-- [ ] Config: `CORS_ORIGIN=*` with `APP_ENV=prod` fails boot; `LLM_ENABLED=true` in prod fails boot; `FEEDS=simulated` in prod fails boot without the explicit override.
-- [ ] Logs: a boot with a key set never prints the key (snapshot the redacted output).
+- [x] WS: oversized frame → close; invalid JSON → close; > per-IP cap → refused; heartbeat miss → terminate. (apps/api/src/ws/hub.test.ts)
+- [x] HTTP: body > limit → 413; unknown field in body → 400; `..` path → 404; 404/405 shapes; error handler hides stack. (apps/api/src/routes/routes.test.ts, apps/api/src/routes/static.test.ts)
+- [ ] Rules: depth 4 and 9 conditions rejected by the schema; evaluator refuses depth > cap even if called directly. (partial: schema tests in packages/core/src/rules/schema.test.ts and packages/llm/src/schema.test.ts; no evaluator depth cap test because the evaluator has no cap)
+- [x] LLM: refusal, `max_tokens`, invalid JSON, over-budget, prod-disabled, injected text in a venue label never reaches the prompt. (packages/llm/src/providers/anthropic.test.ts, prompt.test.ts, apps/api/src/runtime/orchestrator.test.ts)
+- [x] Config: `CORS_ORIGIN=*` with `APP_ENV=prod` fails boot; `LLM_ENABLED=true` in prod fails boot; `FEEDS=simulated` in prod fails boot without the explicit override. (apps/api/src/config.test.ts)
+- [x] Logs: a boot with a key set never prints the key (snapshot the redacted output). (apps/api/src/main.test.ts, apps/api/src/logger.test.ts)
 
 ## 4. Dependency audit log
 

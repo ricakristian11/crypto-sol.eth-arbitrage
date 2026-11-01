@@ -26,13 +26,13 @@ export function createEmitter<Events extends object>(
   };
   return {
     on(event, listener) {
-      bucket(event).add(listener as Listener<never>);
+      bucket(event).add(listener);
       return () => {
-        bucket(event).delete(listener as Listener<never>);
+        bucket(event).delete(listener);
       };
     },
     off(event, listener) {
-      bucket(event).delete(listener as Listener<never>);
+      bucket(event).delete(listener);
     },
     emit(event, payload) {
       for (const listener of [...bucket(event)]) {

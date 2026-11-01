@@ -37,12 +37,18 @@ Rules enforced in code:
 | `HISTORY_MINUTES` | `120` | in-memory history window per chain |
 | `HISTORY_DIR` | `data/history` | optional JSONL append (empty = off) |
 | `SIM_SEED` | random | deterministic simulation when set |
+| `DATA_DIR` | `data` | root that `HISTORY_DIR`, `REPLAY_FILE` and `PATTERNS_FILE` must stay inside |
+| `PATTERNS_FILE` | `data/patterns.json` | JSON persistence of mined patterns (empty = in-memory only) |
+| `WEB_DIST` | | serve the built dashboard from this directory (unset = API only) |
+| `TRUST_PROXY` | | comma-separated ALB/VPC IPs or CIDRs trusted for `X-Forwarded-For`; never `true` |
+| `WS_MAX_CONNECTIONS`, `WS_MAX_CONNECTIONS_PER_IP` | `100`, `5` | WebSocket connection caps |
+| `ALLOW_SIMULATED_IN_PROD` | `false` | explicit demo override for `FEEDS=simulated` in prod |
 
 ### Feeds
 | name | default | notes |
 |---|---|---|
 | `FEEDS` | `simulated` (dev) / `live` | `simulated` \| `live` \| `replay` |
-| `FEEDS_FALLBACK` | `simulated` (dev, beta) / `none` (prod) | what to do when a live adapter is down at boot |
+| `FEEDS_FALLBACK` | `simulated` (dev, beta) / `none` (prod) | `simulated` substitutes a badged simulated quote per venue once that live venue has been `down` for 10 s (at boot or later); `none` reports it as down. Must be `none` in prod |
 | `REPLAY_FILE`, `REPLAY_SPEED` | | for `FEEDS=replay` |
 | `CEX_VENUES` | `binance,coinbase,kraken` | which CEX adapters to start |
 | `SOLANA_RPC_URL` | `https://api.mainnet-beta.solana.com` | read-only RPC (priority fees) |
