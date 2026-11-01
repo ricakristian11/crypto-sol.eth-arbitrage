@@ -1,5 +1,6 @@
 import {
   MarketSimulator,
+  getVenue,
   venuesForChain,
   type Chain,
   type FeedStatus,
@@ -13,12 +14,15 @@ import {
   type Clock,
   type FeedAdapter,
   type FeedSink,
+  type HealthThresholds,
   type Logger,
   type TimerHandle,
 } from '../types.js';
 
 export const SIMULATED_ADAPTER_ID = 'simulated';
 export const DEFAULT_SIM_TICK_MS = 1_000;
+/** DEX venues whose pool state moves slower than this keep the manager's default thresholds. */
+const BLOCK_CADENCE_MIN_MS = 5_000;
 
 export interface SimulatedAdapterOptions {
   seed: number;
@@ -63,6 +67,19 @@ export class SimulatedAdapter implements FeedAdapter {
 
   get tickCount(): number {
     return this.ticks;
+  }
+
+  /**
+   * Simulated DEX pools only move on block boundaries (`dexUpdateIntervalMs`, 12 s on Ethereum) and
+   * carry the block's timestamp, so their health cadence is two and four blocks like the live
+   * Ethereum DEX adapter; CEX venues tick every second and keep the defaults.
+   */
+  healthThresholds(venue: string): HealthThresholds | undefined {
+    const interval = this.simulator.profile.dexUpdateIntervalMs;
+    if (interval < BLOCK_CADENCE_MIN_MS || getVenue(this.chain, venue).kind !== 'dex') {
+      return undefined;
+    }
+    return { staleAfterMs: 2 * interval, downAfterMs: 4 * interval };
   }
 
   start(sink: FeedSink): Promise<void> {

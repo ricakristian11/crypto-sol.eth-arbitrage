@@ -33,6 +33,7 @@ import {
   FeedStatusWireSchema,
   VenueQuoteWireSchema,
   WsEnvelopeSchema,
+  MAX_BIGINT_STRING_CHARS,
   bigintString,
   fromWire,
   opportunityFromWire,
@@ -128,6 +129,15 @@ describe('bigint-bearing converters round-trip', () => {
     expect(bigintString.safeParse('1.5').success).toBe(false);
     expect(bigintString.safeParse('1e3').success).toBe(false);
     expect(bigintString.safeParse('').success).toBe(false);
+  });
+
+  it('bigintString caps the length so BigInt() never parses an unbounded string', () => {
+    expect(bigintString.safeParse('9'.repeat(MAX_BIGINT_STRING_CHARS)).success).toBe(true);
+    expect(bigintString.safeParse(`-${'9'.repeat(MAX_BIGINT_STRING_CHARS - 1)}`).success).toBe(
+      true,
+    );
+    expect(bigintString.safeParse('9'.repeat(MAX_BIGINT_STRING_CHARS + 1)).success).toBe(false);
+    expect(bigintString.safeParse('1'.repeat(1_000_000)).success).toBe(false);
   });
 });
 

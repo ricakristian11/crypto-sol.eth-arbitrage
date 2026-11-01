@@ -77,7 +77,8 @@ export function createSolanaRpcClient(
   try {
     parsed = new URL(source.url);
   } catch {
-    throw new FeedConfigError(`invalid Solana RPC URL '${source.url}'`);
+    // The value is withheld on purpose: a malformed RPC URL may still carry a provider key.
+    throw new FeedConfigError('invalid Solana RPC URL');
   }
   const protocols = source.allowHttp === true ? ['https:', 'http:'] : ['https:'];
   assertAllowedUrl(source.url, source.allowedHosts ?? [parsed.hostname], protocols);

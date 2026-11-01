@@ -15,4 +15,13 @@ export class UnknownVenueError extends CoreError {
 export class HistoryError extends CoreError {}
 export class SingularMatrixError extends CoreError {}
 export class RuleError extends CoreError {}
+/** `evaluateExpr` reached a nesting level above `RULE_LIMITS.maxDepth` (defence in depth: the schema already caps it). */
+export class RuleTooDeepError extends RuleError {
+  constructor(
+    readonly depth: number,
+    readonly maxDepth: number,
+  ) {
+    super(`rule expression depth ${String(depth)} exceeds ${String(maxDepth)}`);
+  }
+}
 export class PaperError extends CoreError {}

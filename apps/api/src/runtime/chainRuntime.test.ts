@@ -54,6 +54,23 @@ describe('ChainRuntime', () => {
     expect(rt.resetPaper().metrics.trades).toBe(0);
   });
 
+  it('broadcasts feed_status on a health/source/message change only, not on every quote', async () => {
+    server = await createTestServer();
+    const rt = server.orchestrator.runtime('ethereum');
+    let statusEvents = 0;
+    let tickEvents = 0;
+    rt.on('feed_status', () => {
+      statusEvents += 1;
+    });
+    rt.on('tick', () => {
+      tickEvents += 1;
+    });
+    server.ticks(8); // every tick advances lastTs of every simulated venue
+    expect(tickEvents).toBe(8);
+    expect(statusEvents).toBe(0);
+    expect(rt.feedStatuses().every((s) => s.health === 'live')).toBe(true);
+  });
+
   it('records one JSONL snapshot per tick when HISTORY_DIR is set', async () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'arb-data-'));
     const historyDir = path.join(dir, 'history');

@@ -339,6 +339,7 @@ export class JupiterAdapter implements FeedAdapter {
       );
       this.options.shared.setOverride(venue, {
         amounts: legsToAmounts(buy, sell),
+        mid,
         ts: this.clock.now(),
         latencyMs: Math.round((buy.latencyMs + sell.latencyMs) / 2),
       });

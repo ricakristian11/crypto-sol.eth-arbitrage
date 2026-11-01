@@ -180,8 +180,9 @@ export class PatternRegistry {
     return this.saves;
   }
 
-  get(id: string): PatternEntry | undefined {
-    const entry = this.entries.get(id);
+  /** Entries are keyed per chain: a `chain: 'any'` rule mined on both chains is two entries. */
+  get(chain: Chain, id: string): PatternEntry | undefined {
+    const entry = this.entries.get(entryKey(chain, id));
     return entry === undefined ? undefined : cloneEntry(entry);
   }
 
@@ -216,8 +217,8 @@ export class PatternRegistry {
     this.trials[chain] += evaluated;
     const out: PatternEntry[] = [];
     for (const rule of rules) {
-      const existing = this.entries.get(rule.id);
-      if (existing?.chain === chain) {
+      const existing = this.entries.get(entryKey(chain, rule.id));
+      if (existing !== undefined) {
         existing.source = { ...source };
         out.push(existing);
         continue;
@@ -231,7 +232,7 @@ export class PatternRegistry {
         reason: `awaiting ${String(this.minSamples)} backtest samples`,
         manual: false,
       };
-      this.entries.set(rule.id, entry);
+      this.entries.set(entryKey(chain, rule.id), entry);
       out.push(entry);
     }
     this.evict(chain);
@@ -262,8 +263,8 @@ export class PatternRegistry {
   }
 
   /** Manual activation: allowed only when the backtest bar is met (LLM never gates unverified). */
-  activate(id: string): ActivationResult {
-    const entry = this.entries.get(id);
+  activate(chain: Chain, id: string): ActivationResult {
+    const entry = this.entries.get(entryKey(chain, id));
     if (entry === undefined) return { ok: false, code: 'not_found', reason: `no pattern '${id}'` };
     if (!meetsActivationBar(entry.score, this.minSamples)) {
       const reason = this.ineligibleReason(entry.score);
@@ -278,8 +279,8 @@ export class PatternRegistry {
     return { ok: true, entry: cloneEntry(entry) };
   }
 
-  deactivate(id: string): ActivationResult {
-    const entry = this.entries.get(id);
+  deactivate(chain: Chain, id: string): ActivationResult {
+    const entry = this.entries.get(entryKey(chain, id));
     if (entry === undefined) return { ok: false, code: 'not_found', reason: `no pattern '${id}'` };
     entry.manual = true;
     entry.status = 'candidate';
@@ -332,7 +333,7 @@ export class PatternRegistry {
         manual: e.manual,
       };
       if (e.reason !== undefined) entry.reason = e.reason;
-      this.entries.set(e.rule.id, entry);
+      this.entries.set(entryKey(e.chain, e.rule.id), entry);
     }
     this.logger.info({ file: this.file, entries: this.entries.size }, 'patterns loaded');
     return true;
@@ -427,7 +428,7 @@ export class PatternRegistry {
     let excess = list.length - this.maxPerChain;
     for (const entry of removable) {
       if (excess === 0) break;
-      this.entries.delete(entry.rule.id);
+      this.entries.delete(entryKey(entry.chain, entry.rule.id));
       excess -= 1;
     }
   }
@@ -436,6 +437,11 @@ export class PatternRegistry {
     this.emitter.emit('change', chain);
     void this.save();
   }
+}
+
+/** Map key: rule ids are content hashes, so the same generic rule can exist once per chain. */
+function entryKey(chain: Chain, id: string): string {
+  return `${chain}:${id}`;
 }
 
 function cloneEntry(entry: PatternEntry): PatternEntry {

@@ -1,16 +1,33 @@
 # Playbook: LLM pattern miner
 
-Files: `packages/llm/src/{models.ts,prompt.ts,schema.ts,miner.ts,cost.ts,mock.ts}`.
+Files: `packages/llm/src/{models.ts,prompt.ts,schema.ts,miner.ts,cost.ts,types.ts,errors.ts}`,
+`packages/llm/src/providers/{anthropic.ts,mock.ts}`; the rule DSL itself is core
+(`packages/core/src/rules/{schema,evaluate,normalize}.ts`) and activation is the API
+(`apps/api/src/runtime/patternRegistry.ts`).
 
-* **Model allow-list** (`models.ts`): id, display name, input/output price per MTok, `default` flag. Keep the
-  table in sync with `docs/LLM_PATTERNS.md`. Default is `claude-opus-5-5`.
-* **Prompt** (`prompt.ts`): the system prompt is stable (cacheable); the digest is the only volatile part.
-  Never put timestamps or ids in the system prompt (breaks prompt caching).
-* **Schema** (`schema.ts`): zod schema for the response; it must stay a strict subset of `PatternRule` in core.
-  Depth of `when` ≤ 3, ≤ 8 conditions, feature names from the closed enum, numeric bounds on every field.
-* **Call** (`miner.ts`): one request per mining run; `output_config.format` from the zod schema; adaptive
-  thinking; `fallbacks: "default"` + its beta header; check `stop_reason` (`refusal`, `max_tokens`) before
-  reading content; typed SDK error classes most-specific-first; usage → `cost.ts` → daily budget.
-* **Backtest gate** lives in core (`backtest.ts`); the miner only *proposes*. Activation thresholds are config.
-* **Mock provider** (`mock.ts`): must produce schema-valid rules so e2e tests and keyless dev work.
-* Tests: inject a fake client; cover refusal, max_tokens, invalid JSON, over-budget, prod-disabled.
+- **Model allow-list** (`models.ts`): `MODEL_IDS` and `MODELS` with `id`, `label`, `tier`, input / output / cache-read
+  USD per MTok, `supportsServerFallback`, `notes`, `asOf` (`PRICING_AS_OF`); `DEFAULT_MODEL` is `claude-opus-5-5`.
+  Keep the table in sync with `docs/LLM_PATTERNS.md` and `packages/llm/README.md`; `models.test.ts` checks the
+  invariants.
+- **Prompt** (`prompt.ts`): `SYSTEM_PROMPT` is built only from in-repo constants (feature descriptions, `RULE_LIMITS`,
+  `RULE_BOUNDS`, venue registry) so it is byte-identical across runs and cacheable. Never put timestamps, ids or
+  configuration in it. `buildUserMessage(digest)` is the only volatile part; `parseDigest` validates the digest.
+- **Schema** (`schema.ts`): `LlmOutputSchema` for `output_config.format`, a closed, unrolled (depth ≤ 3) subset
+  of the core rule schema with `additionalProperties: false`; `validateProposals` then applies core
+  `PatternRuleProposalSchema` + `normalizeRule` (depth ≤ 3, ≤ 8 conditions, ≤ 8 branching, feature enum, numeric
+  bounds, venue ids). Changing a rule field means changing core first (`rules/schema.ts`, `RULE_LIMITS`), then
+  `schema.ts`, `prompt.ts` (`RULE_BOUNDS`, kept in sync by `prompt.test.ts`), `apps/web/src/lib/rulePretty.ts`.
+- **Call** (`providers/anthropic.ts`): `buildRequestParams` is the exact request (`client.beta.messages.parse`):
+  `max_tokens` 16 000, cached system prompt, `output_config: { format, effort }`, `fallbacks: 'default'` + its
+  beta header only when `supportsServerFallback`; check `stop_reason` (`refusal`, `max_tokens`) before reading
+  content; typed SDK error classes most-specific-first in `mapSdkError`; usage → `cost.ts` → daily budget.
+  `miner.ts` (`createMiner`) owns the allow-list check on overrides, the single in-flight run, `maxRulesPerRun`,
+  `runId` and the digest window.
+- **Backtest gate** lives in core (`backtest.ts`); the miner only _proposes_. The API scores and activates
+  (`meetsActivationBar`: `n ≥ LLM_MIN_SAMPLES` and `avgNetBps > 0`), persists to `PATTERNS_FILE`, and maps
+  errors to HTTP codes in `apps/api/src/runtime/orchestrator.ts` (`mapLlmError`).
+- **Mock provider** (`providers/mock.ts`): must produce schema-valid rules from the digest so e2e tests and keyless
+  dev work; it must stay deterministic for a given digest.
+- Tests: inject a fake client (`AnthropicParseClient`) or provider; cover the request shape, refusal, `max_tokens`,
+  invalid output, over-budget, busy, unknown model (`providers/anthropic.test.ts`, `miner.test.ts`) and
+  prod-disabled (`apps/api/src/routes/routes.test.ts`, `runtime/orchestrator.test.ts`).

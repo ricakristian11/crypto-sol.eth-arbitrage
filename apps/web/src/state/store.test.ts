@@ -181,6 +181,19 @@ describe('reduce: chain filtering and app-level actions', () => {
     expect(state.chains.ethereum.feeds).toEqual(FEEDS);
   });
 
+  it('clear_trades empties one chain ledger (after a reset) and is a no-op when already empty', () => {
+    let state = reduce(initialState(), { type: 'trades', chain: 'solana', trades: [TRADE] });
+    state = reduce(state, {
+      type: 'trades',
+      chain: 'ethereum',
+      trades: [{ ...TRADE, chain: 'ethereum' }],
+    });
+    const cleared = reduce(state, { type: 'clear_trades', chain: 'solana' });
+    expect(cleared.chains.solana.trades).toEqual([]);
+    expect(cleared.chains.ethereum.trades).toHaveLength(1);
+    expect(reduce(cleared, { type: 'clear_trades', chain: 'solana' })).toBe(cleared);
+  });
+
   it('keeps a bounded, de-duplicated error list and dismisses by id', () => {
     let state = initialState();
     for (let i = 0; i < 8; i += 1) {

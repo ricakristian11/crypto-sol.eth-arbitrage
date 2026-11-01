@@ -118,6 +118,11 @@ export const FeedsConfigSchema = z
         pollMs: z.number().int().positive().max(60_000).default(1_000),
         feeRefreshMs: z.number().int().positive().max(600_000).default(10_000),
         discoveryRefreshMs: z.number().int().positive().max(86_400_000).default(300_000),
+        /**
+         * Jito tip costed on every Solana DEX leg (lamports). A landed arbitrage bundle pays a tip
+         * on top of the base and priority fees; the default is a floor, not a competitive bid.
+         */
+        jitoTipLamports: z.number().int().nonnegative().max(1_000_000_000).default(100_000),
       })
       .prefault({}),
     ethereum: z
@@ -239,6 +244,7 @@ function solanaAdapters(config: FeedsConfig, deps: RegistryDeps): FeedAdapter[] 
         venues: onchain,
         pollMs: config.solana.pollMs,
         feeRefreshMs: config.solana.feeRefreshMs,
+        jitoTipLamports: BigInt(config.solana.jitoTipLamports),
         shared,
         logger: deps.logger,
         clock: deps.clock,

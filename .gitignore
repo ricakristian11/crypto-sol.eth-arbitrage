@@ -7,8 +7,8 @@ coverage/
 .env.*
 !.env.example
 !.env.*.example
-data/history/*.jsonl
-data/patterns.json
+**/data/history/*.jsonl
+**/data/patterns.json
 test-results/
 playwright-report/
 cdk.out/

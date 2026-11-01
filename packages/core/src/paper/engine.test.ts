@@ -334,7 +334,7 @@ describe('PaperEngine scheduling', () => {
     expect(e.state().markMidUsd).toBeCloseTo(100, 6);
   });
 
-  it('is deterministic for the same seed and call sequence, and ids restart after reset', () => {
+  it('is deterministic for the same seed and call sequence, and ids stay unique across a reset', () => {
     const run = (seed: number): PaperEngine => {
       const e = engine(
         {
@@ -394,7 +394,11 @@ describe('PaperEngine scheduling', () => {
     const q = h.quotesAt(T0)!;
     a.consider(opportunity(q[0]!, q[1]!), PASS, T0);
     h.push(snapshot(T0 + 1_000, quotes(101, T0 + 1_000)));
-    expect(a.settle(T0 + 1_000, h)[0]?.id).toBe('solana-000001');
+    // Ids never repeat after a reset (a client merging trades by id would otherwise mix epochs).
+    const afterReset = a.settle(T0 + 1_000, h)[0]?.id ?? '';
+    expect(afterReset).toMatch(/^solana-\d{6}$/);
+    expect(Number(afterReset.slice(-6))).toBeGreaterThan(b.trades().length);
+    expect(b.trades().map((t) => t.id)).not.toContain(afterReset);
   });
 
   it('tracks the equity curve, realised drawdown and last trades', () => {

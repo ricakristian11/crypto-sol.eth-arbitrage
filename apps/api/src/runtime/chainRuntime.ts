@@ -277,7 +277,10 @@ export class ChainRuntime {
     this.lastQuotes = quotes;
     this.lastOpps = views;
 
-    const statusKey = JSON.stringify(feed.statuses);
+    // "On change" means health/source/message, not `lastTs` (which advances with every quote).
+    const statusKey = feed.statuses
+      .map((s) => `${s.id}|${s.health}|${s.source}|${s.message ?? ''}`)
+      .join(';');
     if (statusKey !== this.lastStatusKey) {
       this.lastStatusKey = statusKey;
       this.emitter.emit('feed_status', feed.statuses);

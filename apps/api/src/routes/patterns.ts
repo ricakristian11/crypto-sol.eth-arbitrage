@@ -57,14 +57,16 @@ export function registerPatternRoutes(app: FastifyInstance, ctx: RouteContext): 
   app.put('/api/patterns/:id', (request): PatternWire => {
     const params = validate(PatternParamsSchema, request.params, 'params');
     const body = validate(PatternUpdateSchema, request.body, 'body');
-    chainFromQuery(ctx, request.query);
+    const chain = chainFromQuery(ctx, request.query);
     const registry = ctx.orchestrator.patterns;
-    const result = body.active ? registry.activate(params.id) : registry.deactivate(params.id);
+    const result = body.active
+      ? registry.activate(chain, params.id)
+      : registry.deactivate(chain, params.id);
     if (!result.ok) {
       if (result.code === 'not_found') throw new HttpError(404, 'not_found', result.reason);
       throw new HttpError(409, 'not_eligible', `cannot activate: ${result.reason}`);
     }
-    const entry = registry.get(params.id);
+    const entry = registry.get(chain, params.id);
     if (entry === undefined) throw new HttpError(404, 'not_found', `no pattern '${params.id}'`);
     return {
       rule: entry.rule,

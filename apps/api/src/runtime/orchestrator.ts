@@ -300,7 +300,7 @@ export class Orchestrator {
       runtime.engine.settings().notionalUsd,
     );
     const patterns = entries
-      .map((e) => this.patterns.get(e.rule.id))
+      .map((e) => this.patterns.get(chain, e.rule.id))
       .filter((e) => e !== undefined)
       .map(patternToWire);
     const refusal =

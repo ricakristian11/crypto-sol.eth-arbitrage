@@ -139,23 +139,26 @@ describe('PatternRegistry', () => {
     const unseen = rule('unseen', 500);
     registry.add('solana', [good, unseen], SOURCE, 2);
     registry.score('solana', snapshots(), EXEC, 1_000);
-    expect(registry.get(good.id)?.status).toBe('active');
+    expect(registry.get('solana', good.id)?.status).toBe('active');
 
-    expect(registry.deactivate(good.id)).toMatchObject({ ok: true });
-    expect(registry.get(good.id)?.status).toBe('candidate');
+    expect(registry.deactivate('solana', good.id)).toMatchObject({ ok: true });
+    expect(registry.get('solana', good.id)?.status).toBe('candidate');
     expect(registry.active('solana')).toEqual([]);
     // Re-scoring does not re-activate a rule an operator switched off.
     registry.score('solana', snapshots(), EXEC, 1_000);
-    expect(registry.get(good.id)?.status).toBe('candidate');
+    expect(registry.get('solana', good.id)?.status).toBe('candidate');
 
-    const back = registry.activate(good.id);
+    const back = registry.activate('solana', good.id);
     expect(back.ok).toBe(true);
-    expect(registry.get(good.id)?.status).toBe('active');
+    expect(registry.get('solana', good.id)?.status).toBe('active');
 
-    const refused = registry.activate(unseen.id);
+    const refused = registry.activate('solana', unseen.id);
     expect(refused).toMatchObject({ ok: false, code: 'not_eligible' });
-    expect(registry.get(unseen.id)?.status).toBe('candidate');
-    expect(registry.activate('rule_missing')).toMatchObject({ ok: false, code: 'not_found' });
+    expect(registry.get('solana', unseen.id)?.status).toBe('candidate');
+    expect(registry.activate('solana', 'rule_missing')).toMatchObject({
+      ok: false,
+      code: 'not_found',
+    });
   });
 
   it('persists atomically and reloads with validation', async () => {
@@ -174,7 +177,7 @@ describe('PatternRegistry', () => {
     const reloaded = new PatternRegistry({ minSamples: 20, file });
     expect(await reloaded.load()).toBe(true);
     expect(reloaded.trialsEvaluated('solana')).toBe(7);
-    expect(reloaded.get(good.id)?.status).toBe('active');
+    expect(reloaded.get('solana', good.id)?.status).toBe('active');
     expect(reloaded.active('solana').map((r) => r.id)).toEqual([good.id]);
 
     writeFileSync(file, JSON.stringify({ version: 1, trials: {}, entries: [{ junk: true }] }));
@@ -189,6 +192,47 @@ describe('PatternRegistry', () => {
     expect(await missing.load()).toBe(false);
   });
 
+  it('keeps one entry per chain for a chain:any rule mined on both chains', () => {
+    const registry = new PatternRegistry({ minSamples: 20 });
+    const generic = normalizeRule({
+      name: 'generic',
+      hypothesis: 'fires on a wide spread on either chain',
+      chain: 'any',
+      when: { feature: 'spread_bps', op: '>=', value: 50 },
+      minNetBps: 0,
+      maxNotionalUsd: 10_000,
+      expectedEdgeBps: 5,
+      confidence: 0.5,
+    });
+    const twin = normalizeRule({
+      name: 'generic',
+      hypothesis: 'fires on a wide spread on either chain',
+      chain: 'any',
+      when: { feature: 'spread_bps', op: '>=', value: 50 },
+      minNetBps: 0,
+      maxNotionalUsd: 10_000,
+      expectedEdgeBps: 5,
+      confidence: 0.5,
+    });
+    expect(twin.id).toBe(generic.id); // content-hash ids collide across chains
+    registry.add('solana', [generic], SOURCE, 1);
+    registry.score('solana', snapshots(), EXEC, 1_000);
+    expect(registry.get('solana', generic.id)?.status).toBe('active');
+    registry.add('ethereum', [twin], { ...SOURCE, minedAt: 2 }, 1);
+    expect(registry.size).toBe(2);
+    expect(registry.list('solana')).toHaveLength(1);
+    expect(registry.list('ethereum')).toHaveLength(1);
+    // The solana entry (score, active status) survived the ethereum mining run.
+    expect(registry.get('solana', generic.id)?.status).toBe('active');
+    expect(registry.get('ethereum', generic.id)?.status).toBe('candidate');
+    expect(registry.active('solana').map((r) => r.id)).toEqual([generic.id]);
+    expect(registry.active('ethereum')).toEqual([]);
+    expect(registry.deactivate('ethereum', generic.id)).toMatchObject({ ok: true });
+    expect(registry.get('solana', generic.id)?.status).toBe('active');
+    const file = registry.toFile();
+    expect(file.entries.map((e) => e.chain).sort()).toEqual(['ethereum', 'solana']);
+  });
+
   it('caps the number of rules per chain, evicting non-active ones first', () => {
     const registry = new PatternRegistry({ minSamples: 20, maxPerChain: 3 });
     const good = rule('good', 50);
@@ -201,6 +245,6 @@ describe('PatternRegistry', () => {
       3,
     );
     expect(registry.list('solana')).toHaveLength(3);
-    expect(registry.get(good.id)?.status).toBe('active');
+    expect(registry.get('solana', good.id)?.status).toBe('active');
   });
 });

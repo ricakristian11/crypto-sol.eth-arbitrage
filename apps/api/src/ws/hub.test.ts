@@ -133,7 +133,9 @@ describe('WebSocket hub', () => {
     expect(types.has('paper_state')).toBe(true);
     expect(types.has('signals')).toBe(true);
     expect(types.has('quotes')).toBe(true);
-    expect(types.has('feed_status')).toBe(true);
+    // feed_status goes out on a health/source/message change only (ARCHITECTURE §6); the simulated
+    // feeds stay live for the whole window, so none is expected after the snapshot.
+    expect(types.has('feed_status')).toBe(false);
   });
 
   it('closes on an oversized frame, invalid JSON, a bad message, binary data and flooding', async () => {

@@ -41,7 +41,7 @@ import {
   whirlpoolPrice,
 } from './layouts.js';
 import type { SolanaAccountInfo, SolanaRpcLike } from './rpc.js';
-import { SolanaDexShared } from './shared.js';
+import { SolanaDexShared, rescaleAmounts } from './shared.js';
 
 export const SOLANA_ONCHAIN_VENUES = ['raydium', 'orca', 'meteora'] as const;
 export type SolanaOnchainVenue = (typeof SOLANA_ONCHAIN_VENUES)[number];
@@ -338,8 +338,10 @@ export class SolanaOnchainAdapter implements FeedAdapter {
     let quote: VenueQuote;
     if (override !== null) {
       this.stats.overrides += 1;
+      // Jupiter's fee + impact ratio at the live pool price: the quote follows the pool, so a move
+      // since the capture cannot show up as a phantom DEX→DEX spread against a frozen leg.
       quote = quoteFromDexAmounts(
-        { ...override.amounts, mid: pool.mid },
+        { ...rescaleAmounts(override.amounts, override.mid, pool.mid), mid: pool.mid },
         decimals,
         networkFeeUsd,
         pool.lpFeeBps,

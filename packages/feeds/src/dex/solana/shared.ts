@@ -3,8 +3,33 @@ import { medianNumber } from '../../util/numbers.js';
 
 export interface DexAmountsOverride {
   amounts: DexAmounts;
+  /** Pool mid the legs were sized and quoted at; the on-chain adapter rescales to the live mid. */
+  mid: number;
   ts: number;
   latencyMs: number;
+}
+
+const RESCALE_SCALE = 10n ** 12n;
+
+/**
+ * Moves Jupiter amounts captured at `fromMid` to the pool's current `toMid`, keeping the route's
+ * fee + impact ratio: base received per quote spent shrinks with the price, quote received per
+ * base sold grows with it. Without this an override up to 15 s old would freeze the venue's
+ * effective prices at the capture mid while the quote is stamped fresh.
+ */
+export function rescaleAmounts(amounts: DexAmounts, fromMid: number, toMid: number): DexAmounts {
+  if (!(fromMid > 0) || !(toMid > 0) || !Number.isFinite(fromMid) || !Number.isFinite(toMid)) {
+    return amounts;
+  }
+  if (fromMid === toMid) return amounts;
+  const ratio = BigInt(Math.round((toMid / fromMid) * Number(RESCALE_SCALE)));
+  if (ratio <= 0n) return amounts;
+  return {
+    amountInBuy: amounts.amountInBuy,
+    amountOutBuy: (amounts.amountOutBuy * RESCALE_SCALE) / ratio,
+    amountInSell: amounts.amountInSell,
+    amountOutSell: (amounts.amountOutSell * ratio) / RESCALE_SCALE,
+  };
 }
 
 interface MidEntry {

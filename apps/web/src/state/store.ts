@@ -135,6 +135,7 @@ export type Action =
   | { type: 'health'; health: HealthWire }
   | { type: 'models'; models: ModelsWire }
   | { type: 'trades'; chain: Chain; trades: PaperTradeWire[] }
+  | { type: 'clear_trades'; chain: Chain }
   | { type: 'connection'; status: ConnectionStatus }
   | { type: 'error'; source: string; message: string }
   | { type: 'dismiss_error'; id: number }
@@ -279,6 +280,13 @@ export function reduce(state: AppState, action: Action): AppState {
           [action.chain]: { ...slice, trades: mergeTrades(slice.trades, action.trades) },
         },
       };
+    }
+    case 'clear_trades': {
+      // After POST /api/paper/reset: the server's ledger is empty, so the merged list must not keep
+      // the previous epoch's rows next to the new ones.
+      const slice = state.chains[action.chain];
+      if (slice.trades.length === 0) return state;
+      return { ...state, chains: { ...state.chains, [action.chain]: { ...slice, trades: [] } } };
     }
     case 'connection':
       return state.connection === action.status ? state : { ...state, connection: action.status };

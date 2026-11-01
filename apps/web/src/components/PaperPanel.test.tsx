@@ -65,14 +65,17 @@ describe('PaperPanel', () => {
     });
     const store = fixtureStore();
     renderWithStore(<PaperPanel />, store);
-    fireEvent.change(screen.getByTestId('settings-notional'), { target: { value: '2500' } });
+    // The notional is the quoted size (NOTIONAL_USD): shown, never edited or sent.
+    const notional = screen.getByTestId<HTMLInputElement>('settings-notional');
+    expect(notional.disabled).toBe(true);
+    expect(notional.value).toBe(String(PAPER_STATE.settings.notionalUsd));
     fireEvent.change(screen.getByTestId('settings-min-net-bps'), { target: { value: '3' } });
     fireEvent.click(screen.getByTestId('settings-auto-trade'));
     fireEvent.click(screen.getByTestId('settings-save'));
     expect(calls[0]).toEqual({
       url: '/api/paper/settings?chain=solana',
       method: 'PUT',
-      body: { notionalUsd: 2500, minNetBps: 3, autoTrade: false },
+      body: { minNetBps: 3, autoTrade: false },
     });
     await waitFor(() => {
       expect(store.getState().chains.solana.paperState?.settings.notionalUsd).toBe(2500);
@@ -83,9 +86,9 @@ describe('PaperPanel', () => {
   it('rejects out-of-range settings locally', () => {
     const { calls } = stubFetch({});
     renderWithStore(<PaperPanel />);
-    fireEvent.change(screen.getByTestId('settings-notional'), { target: { value: '0' } });
+    fireEvent.change(screen.getByTestId('settings-min-net-bps'), { target: { value: '5000' } });
     fireEvent.click(screen.getByTestId('settings-save'));
-    expect(screen.getByRole('alert')).toHaveTextContent('Notional must be between');
+    expect(screen.getByRole('alert')).toHaveTextContent('Min net bps must be between');
     expect(calls).toHaveLength(0);
   });
 
