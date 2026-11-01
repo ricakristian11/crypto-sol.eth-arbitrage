@@ -4,6 +4,8 @@ import {
   FEATURE_NAMES,
   PatternRuleProposalSchema,
   RULE_LIMITS,
+  countConditions,
+  exprDepth,
   findVenue,
   normalizeRule,
   type Chain,
@@ -91,6 +93,17 @@ function issueText(issues: readonly z.core.$ZodIssue[]): string {
     .join('; ');
 }
 
+/** Same wording as core's `capRule`, reported before the union error would hide it. */
+function capIssue(when: Expr): string | null {
+  const depth = exprDepth(when);
+  if (depth > RULE_LIMITS.maxDepth)
+    return `when: expression depth ${String(depth)} exceeds ${String(RULE_LIMITS.maxDepth)}`;
+  const conds = countConditions(when);
+  if (conds > RULE_LIMITS.maxConditions)
+    return `when: ${String(conds)} conditions exceed ${String(RULE_LIMITS.maxConditions)}`;
+  return null;
+}
+
 function venueIssue(rule: PatternRuleProposal): string | null {
   const chains: readonly Chain[] = rule.chain === 'any' ? CHAINS : [rule.chain];
   const known = (id: string): boolean => chains.some((chain) => findVenue(chain, id) !== undefined);
@@ -113,6 +126,11 @@ export function validateProposals(output: LlmOutput): ValidatedProposals {
   const rejected: RejectedProposal[] = [];
   const seen = new Map<string, number>();
   output.patterns.forEach((pattern, index) => {
+    const cap = capIssue(pattern.when);
+    if (cap !== null) {
+      rejected.push({ index, reason: cap });
+      return;
+    }
     const parsed = PatternRuleProposalSchema.safeParse(toProposalInput(pattern));
     if (!parsed.success) {
       rejected.push({ index, reason: issueText(parsed.error.issues) });

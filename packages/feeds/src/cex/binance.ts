@@ -48,7 +48,10 @@ const BookTickerSchema = z.object({
 });
 
 /** Subscription acknowledgements: `{"result":null,"id":1}`. */
-const AckSchema = z.object({ result: z.unknown(), id: z.union([z.number(), z.string(), z.null()]) });
+const AckSchema = z.object({
+  result: z.unknown(),
+  id: z.union([z.number(), z.string(), z.null()]),
+});
 
 const PingSchema = z.object({});
 

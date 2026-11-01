@@ -54,7 +54,9 @@ export function parseCoinbaseMessage(text: string): CexTickEvent[] {
   for (const rawEvent of frame.data.events ?? []) {
     const event = TickerEventSchema.safeParse(rawEvent);
     if (!event.success) {
-      throw new FeedParseError(`unexpected Coinbase ticker event: ${event.error.issues[0]?.message ?? '?'}`);
+      throw new FeedParseError(
+        `unexpected Coinbase ticker event: ${event.error.issues[0]?.message ?? '?'}`,
+      );
     }
     for (const ticker of event.data.tickers) {
       const chain = COINBASE_SYMBOLS.get(ticker.product_id);
@@ -77,7 +79,11 @@ export function parseCoinbaseMessage(text: string): CexTickEvent[] {
 export function coinbaseSubscribeMessages(): readonly string[] {
   return [
     JSON.stringify({ type: 'subscribe', product_ids: [...COINBASE_PRODUCTS], channel: 'ticker' }),
-    JSON.stringify({ type: 'subscribe', product_ids: [...COINBASE_PRODUCTS], channel: 'heartbeats' }),
+    JSON.stringify({
+      type: 'subscribe',
+      product_ids: [...COINBASE_PRODUCTS],
+      channel: 'heartbeats',
+    }),
   ];
 }
 

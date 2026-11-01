@@ -272,12 +272,21 @@ export class CexFeed {
         this.options.notionalUsd,
         this.takerFeeBps,
         this.depth,
-        { venue: this.venue, chain: tick.chain, pair: pairForChain(tick.chain), ts, source: 'live' },
+        {
+          venue: this.venue,
+          chain: tick.chain,
+          pair: pairForChain(tick.chain),
+          ts,
+          source: 'live',
+        },
       );
     } catch (error) {
       if (error instanceof MoneyError) {
         this.stats.ignored += 1;
-        this.logger.debug({ venue: this.venue, symbol: tick.symbol, err: error.message }, 'invalid level');
+        this.logger.debug(
+          { venue: this.venue, symbol: tick.symbol, err: error.message },
+          'invalid level',
+        );
         return;
       }
       throw error;

@@ -59,6 +59,11 @@ export function assertAllowedUrl(
 
 const defaultFetch: FetchLike = (url, init) => globalThis.fetch(url, init);
 
+interface ChunkReadResult {
+  done: boolean;
+  value?: Uint8Array;
+}
+
 /** Reads the body as text while enforcing `maxBytes`; aborts the stream when exceeded. */
 export async function readBodyLimited(response: Response, maxBytes: number): Promise<string> {
   const declared = Number(response.headers.get('content-length') ?? '0');
@@ -70,8 +75,8 @@ export async function readBodyLimited(response: Response, maxBytes: number): Pro
   const chunks: Uint8Array[] = [];
   let received = 0;
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const { done, value } = (await reader.read()) as ChunkReadResult;
+    if (done || value === undefined) break;
     received += value.byteLength;
     if (received > maxBytes) {
       await reader.cancel();

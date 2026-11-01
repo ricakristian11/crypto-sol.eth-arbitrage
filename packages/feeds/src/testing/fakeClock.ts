@@ -24,6 +24,23 @@ export function flushPromises(): Promise<void> {
   });
 }
 
+/** One trip through the timers phase (fires due real timers such as viem's batch scheduler) and the check phase. */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(() => {
+      setImmediate(resolve);
+    }, 1);
+  });
+}
+
+/**
+ * Lets pending I/O settle without moving fake time: fetch bodies, streams and the short real timers
+ * libraries use internally (viem batches `eth_call`s on a 0 ms timer). ≈ `rounds` ms of real time.
+ */
+export async function settle(rounds = 25): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) await yieldToEventLoop();
+}
+
 export const FAKE_CLOCK_START_TS = 1_700_000_000_000;
 
 export function createFakeClock(start: number = FAKE_CLOCK_START_TS): FakeClock {
@@ -53,7 +70,11 @@ export function createFakeClock(start: number = FAKE_CLOCK_START_TS): FakeClock 
     for (const entry of timers) {
       const timer = entry[1];
       if (timer.due > limit) continue;
-      if (best === null || timer.due < best[1].due || (timer.due === best[1].due && timer.id < best[1].id)) {
+      if (
+        best === null ||
+        timer.due < best[1].due ||
+        (timer.due === best[1].due && timer.id < best[1].id)
+      ) {
         best = entry;
       }
     }
@@ -90,9 +111,9 @@ export function createFakeClock(start: number = FAKE_CLOCK_START_TS): FakeClock 
         const step = Math.min(stepMs, remaining);
         advance(step);
         remaining -= step;
-        await flushPromises();
+        await settle(2);
       }
-      await flushPromises();
+      await settle(2);
     },
     pending: () => timers.size,
   };

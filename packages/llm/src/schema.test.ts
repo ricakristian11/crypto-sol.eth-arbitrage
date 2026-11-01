@@ -41,10 +41,9 @@ function nest(depth: number): Expr {
 
 describe('LlmOutputSchema as structured-outputs JSON schema', () => {
   it('stays inside the supported subset: no numeric/string constraints, closed objects everywhere', () => {
-    for (const schema of [
-      z.toJSONSchema(LlmOutputSchema, { reused: 'ref' }),
-      zodOutputFormat(LlmOutputSchema).schema,
-    ]) {
+    const raw = z.toJSONSchema(LlmOutputSchema, { reused: 'ref' });
+    const format = zodOutputFormat(LlmOutputSchema);
+    for (const schema of [raw, format.schema]) {
       const keys = new Set<string>();
       let objects = 0;
       walk(schema, (node) => {
@@ -57,11 +56,20 @@ describe('LlmOutputSchema as structured-outputs JSON schema', () => {
       });
       for (const k of FORBIDDEN_KEYS) expect(keys.has(k)).toBe(false);
       expect(objects).toBeGreaterThan(5);
-      expect(keys.has('enum')).toBe(true);
+      expect(keys.has('$ref')).toBe(true);
     }
-    const format = zodOutputFormat(LlmOutputSchema);
+    // zod emits enums and nullable types; the SDK transform keeps the type and carries the enum
+    // values into the description, so the model still sees the closed lists.
+    const rawKeys = new Set<string>();
+    walk(raw, (node) => {
+      for (const k of Object.keys(node)) rawKeys.add(k);
+    });
+    expect(rawKeys.has('enum')).toBe(true);
     expect(format.type).toBe('json_schema');
-    expect(JSON.stringify(format.schema)).toContain('"feature"');
+    const text = JSON.stringify(format.schema);
+    expect(text).toContain('"feature"');
+    expect(text).toContain('spread_bps');
+    expect(text).toContain('["string","null"]');
   });
 
   it('accepts a valid output and parses nullable venues', () => {
@@ -80,12 +88,8 @@ describe('LlmOutputSchema as structured-outputs JSON schema', () => {
     expect(
       LlmPatternSchema.safeParse(pattern({ when: nest(RULE_LIMITS.maxDepth + 1) })).success,
     ).toBe(false);
-    expect(
-      LlmPatternSchema.safeParse({ ...pattern(), extra: 1 } as unknown as LlmOutput).success,
-    ).toBe(false);
-    expect(
-      LlmPatternSchema.safeParse(pattern({ when: cond('rsi_14') as unknown as Expr })).success,
-    ).toBe(false);
+    expect(LlmPatternSchema.safeParse({ ...pattern(), extra: 1 }).success).toBe(false);
+    expect(LlmPatternSchema.safeParse(pattern({ when: cond('rsi_14') })).success).toBe(false);
     const deep = nest(50_000);
     expect(LlmPatternSchema.safeParse(pattern({ when: deep })).success).toBe(false);
   });
@@ -112,7 +116,7 @@ describe('validateProposals (semantic validation with core)', () => {
       patterns: [
         pattern({ when: nest(4) }),
         pattern({ when: nine }),
-        pattern({ when: cond('rsi_14') as unknown as Expr }),
+        pattern({ when: cond('rsi_14') }),
         pattern({ minNetBps: 600 }),
         pattern({ confidence: 1.5 }),
         pattern({ maxNotionalUsd: 0 }),

@@ -66,6 +66,26 @@ export function mockPatterns(digest: MarketDigest): LlmPattern[] {
       ),
       confidence: round2(clamp(best.positiveNet / Math.max(1, best.samples), 0.05, 0.95)),
     });
+  } else {
+    patterns.push({
+      name: 'Fresh quote with positive net',
+      hypothesis:
+        'Mock rule: the digest has no venue-pair statistics yet, so trade any pair whose current net clears the threshold on a fresh quote and a non-falling mid.',
+      chain: digest.chain,
+      buyVenue: null,
+      sellVenue: null,
+      when: {
+        all: [
+          { feature: 'net_bps', op: '>=', value: minNetBps },
+          { feature: 'quote_age_ms', op: '<=', value: 1500 },
+          { feature: 'mid_ret_1', op: '>=', value: 0 },
+        ],
+      },
+      minNetBps,
+      maxNotionalUsd,
+      expectedEdgeBps: minNetBps,
+      confidence: 0.2,
+    });
   }
 
   const hour = peakHour(digest.hourUtcProfile);

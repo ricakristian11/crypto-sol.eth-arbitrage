@@ -102,10 +102,8 @@ export function createOutputFormat(): MineOutputFormat & { lastError(): string |
         lastError = null;
         return out;
       } catch (error) {
-        lastError = redactSecrets(error instanceof Error ? error.message : String(error)).slice(
-          0,
-          MAX_DETAIL_CHARS,
-        );
+        const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        lastError = redactSecrets(text).slice(0, MAX_DETAIL_CHARS);
         return null;
       }
     },
@@ -152,34 +150,61 @@ function bodyMessage(body: unknown): string | null {
   return typeof record.message === 'string' ? record.message : null;
 }
 
-function describeApiError(error: InstanceType<typeof Anthropic.APIError>): string {
-  const type = error.type ?? 'api_error';
-  const msg = bodyMessage(error.error);
-  return redactSecrets(msg === null ? type : `${type}: ${msg}`).slice(0, MAX_DETAIL_CHARS);
+interface ApiErrorFields {
+  status: number | undefined;
+  type: string | null;
+  requestId: string | null;
+  body: unknown;
+}
+
+/** Reads the safe fields of an `APIError` (narrowed by `instanceof`, whose type args are `any`). */
+function apiErrorFields(error: unknown): ApiErrorFields | null {
+  if (!(error instanceof Anthropic.APIError)) return null;
+  const status: unknown = error.status;
+  const type: unknown = error.type;
+  const requestId: unknown = error.requestID;
+  const body: unknown = error.error;
+  return {
+    status: typeof status === 'number' ? status : undefined,
+    type: typeof type === 'string' ? type : null,
+    requestId: typeof requestId === 'string' ? requestId : null,
+    body,
+  };
+}
+
+function describeApiError(fields: ApiErrorFields): string {
+  const msg = bodyMessage(fields.body);
+  const type = fields.type;
+  const detail = msg === null ? (type ?? 'no error body') : type === null ? msg : `${type}: ${msg}`;
+  return redactSecrets(detail).slice(0, MAX_DETAIL_CHARS);
 }
 
 /** SDK errors → `ProviderError`, most specific first. Headers and request bodies are never copied. */
 export function mapSdkError(error: unknown): LlmError {
   if (error instanceof LlmError) return error;
-  if (error instanceof Anthropic.AuthenticationError) {
-    return providerError('authentication', error, false);
-  }
-  if (error instanceof Anthropic.RateLimitError) {
-    return providerError('rate_limit', error, true);
-  }
-  if (error instanceof Anthropic.BadRequestError) {
-    return providerError('bad_request', error, false);
-  }
-  if (error instanceof Anthropic.APIConnectionError) {
-    return new ProviderError({
-      kind: 'connection',
-      detail: redactSecrets(error.message).slice(0, MAX_DETAIL_CHARS),
-      retryable: true,
-    });
-  }
-  if (error instanceof Anthropic.APIError) {
-    const status = typeof error.status === 'number' ? error.status : undefined;
-    return providerError('api', error, status !== undefined && status >= 500);
+  const fields = apiErrorFields(error);
+  if (fields !== null) {
+    if (error instanceof Anthropic.AuthenticationError) {
+      return providerError('authentication', fields, false);
+    }
+    if (error instanceof Anthropic.RateLimitError) {
+      return providerError('rate_limit', fields, true);
+    }
+    if (error instanceof Anthropic.BadRequestError) {
+      return providerError('bad_request', fields, false);
+    }
+    if (error instanceof Anthropic.APIConnectionError) {
+      const message: unknown = error.message;
+      return new ProviderError({
+        kind: 'connection',
+        detail: redactSecrets(typeof message === 'string' ? message : 'connection error').slice(
+          0,
+          MAX_DETAIL_CHARS,
+        ),
+        retryable: true,
+      });
+    }
+    return providerError('api', fields, fields.status !== undefined && fields.status >= 500);
   }
   if (error instanceof Anthropic.AnthropicError) {
     return new ProviderError({
@@ -193,15 +218,15 @@ export function mapSdkError(error: unknown): LlmError {
 
 function providerError(
   kind: ProviderErrorKind,
-  error: InstanceType<typeof Anthropic.APIError>,
+  fields: ApiErrorFields,
   retryable: boolean,
 ): ProviderError {
   return new ProviderError({
     kind,
-    detail: describeApiError(error),
-    status: typeof error.status === 'number' ? error.status : undefined,
-    requestId: error.requestID ?? null,
-    apiErrorType: error.type,
+    detail: describeApiError(fields),
+    status: fields.status,
+    requestId: fields.requestId,
+    apiErrorType: fields.type,
     retryable,
   });
 }

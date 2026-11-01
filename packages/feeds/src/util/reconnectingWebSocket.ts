@@ -240,13 +240,17 @@ export class ReconnectingWebSocket {
   private armConnectionTimers(ws: WebSocket): void {
     const heartbeatTimeout = this.options.heartbeatTimeoutMs ?? DEFAULT_WS_HEARTBEAT_TIMEOUT_MS;
     if (heartbeatTimeout > 0) {
-      const check = this.options.heartbeatCheckMs ?? Math.max(250, Math.floor(heartbeatTimeout / 4));
+      const check =
+        this.options.heartbeatCheckMs ?? Math.max(250, Math.floor(heartbeatTimeout / 4));
       this.connectionTimers.push(
         this.clock.setInterval(() => {
           if (ws !== this.socket) return;
           const silence = this.clock.now() - this.lastInbound;
           if (silence > heartbeatTimeout) {
-            this.logger.warn({ url: this.url, silenceMs: silence }, 'heartbeat timeout, terminating');
+            this.logger.warn(
+              { url: this.url, silenceMs: silence },
+              'heartbeat timeout, terminating',
+            );
             this.closeReason = 'heartbeat-timeout';
             ws.terminate();
           }
@@ -381,7 +385,8 @@ export class ReconnectingWebSocket {
 
   private rawSend(socket: WebSocket, text: string): void {
     socket.send(text, (error) => {
-      if (error !== undefined) {
+      // Node's stream callbacks pass null on success; only an Error is a failed send.
+      if (error instanceof Error) {
         this.stats.sendsDropped += 1;
         this.logger.warn({ url: this.url, err: errorMessage(error) }, 'websocket send failed');
       }

@@ -64,7 +64,10 @@ describe('mock provider', () => {
     const result = await createMockProvider().mine({ model, digest, effort: 'high' });
     expect(result.rules).toHaveLength(2);
     expect(result.rejected).toEqual([]);
-    expect(result.rules[0]?.name).toBe('Hour 0 UTC window');
+    expect(result.rules.map((r) => r.name)).toEqual([
+      'Fresh quote with positive net',
+      'Hour 0 UTC window',
+    ]);
   });
 
   it('produces rules the evaluator can run', async () => {

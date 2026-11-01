@@ -126,7 +126,9 @@ describe('createAnthropicProvider outcomes', () => {
       'Orca to Jupiter',
     ]);
     for (const rule of result.rules) expect(PatternRuleSchema.safeParse(rule).success).toBe(true);
-    expect(result.rejected).toEqual([{ index: 1, reason: expect.stringMatching(/9 conditions/) }]);
+    expect(result.rejected).toHaveLength(1);
+    expect(result.rejected[0]?.index).toBe(1);
+    expect(result.rejected[0]?.reason).toMatch(/9 conditions/);
     expect(result.model).toBe('claude-opus-5-5');
     expect(result.usage).toEqual({
       inputTokens: 500,
@@ -271,64 +273,17 @@ describe('SDK error mapping', () => {
   });
 
   it('maps typed SDK errors most-specific-first without leaking headers or keys', async () => {
+    const api = (status: number, type: string, message: string): unknown =>
+      Anthropic.APIError.generate(status, body(type, message), undefined, headers);
     const cases: [unknown, string, number | undefined, boolean][] = [
-      [
-        new Anthropic.AuthenticationError(
-          401,
-          body('authentication_error', 'invalid x-api-key'),
-          undefined,
-          headers,
-        ),
-        'authentication',
-        401,
-        false,
-      ],
-      [
-        new Anthropic.RateLimitError(
-          429,
-          body('rate_limit_error', 'slow down'),
-          undefined,
-          headers,
-        ),
-        'rate_limit',
-        429,
-        true,
-      ],
-      [
-        new Anthropic.BadRequestError(
-          400,
-          body('invalid_request_error', 'bad'),
-          undefined,
-          headers,
-        ),
-        'bad_request',
-        400,
-        false,
-      ],
+      [api(401, 'authentication_error', 'invalid x-api-key'), 'authentication', 401, false],
+      [api(429, 'rate_limit_error', 'slow down'), 'rate_limit', 429, true],
+      [api(400, 'invalid_request_error', 'bad'), 'bad_request', 400, false],
       [new Anthropic.APIConnectionError({ message: 'ECONNRESET' }), 'connection', undefined, true],
       [new Anthropic.APIConnectionTimeoutError(), 'connection', undefined, true],
-      [
-        new Anthropic.InternalServerError(
-          529,
-          body('overloaded_error', 'overloaded'),
-          undefined,
-          headers,
-        ),
-        'api',
-        529,
-        true,
-      ],
-      [
-        new Anthropic.PermissionDeniedError(
-          403,
-          body('permission_error', 'nope'),
-          undefined,
-          headers,
-        ),
-        'api',
-        403,
-        false,
-      ],
+      [api(529, 'overloaded_error', 'overloaded'), 'api', 529, true],
+      [api(403, 'permission_error', 'nope'), 'api', 403, false],
+      [api(404, 'not_found_error', 'gone'), 'api', 404, false],
       [
         new Anthropic.AnthropicError('client misconfigured sk-ant-api03-secretsecretsecret'),
         'sdk',
@@ -338,6 +293,10 @@ describe('SDK error mapping', () => {
       [new TypeError('boom'), 'sdk', undefined, false],
       ['string thrown', 'sdk', undefined, false],
     ];
+    expect(cases[0]?.[0]).toBeInstanceOf(Anthropic.AuthenticationError);
+    expect(cases[1]?.[0]).toBeInstanceOf(Anthropic.RateLimitError);
+    expect(cases[2]?.[0]).toBeInstanceOf(Anthropic.BadRequestError);
+    expect(cases[5]?.[0]).toBeInstanceOf(Anthropic.InternalServerError);
     for (const [input, kind, status, retryable] of cases) {
       const mapped = mapSdkError(input);
       expect(mapped).toBeInstanceOf(ProviderError);
@@ -346,25 +305,22 @@ describe('SDK error mapping', () => {
       expect(err.status).toBe(status);
       expect(err.retryable).toBe(retryable);
       expect(err.message).not.toContain('secret');
-      expect(err.message).not.toContain('x-api-key');
+      expect(err.message).not.toContain('req_1');
       expect(JSON.stringify(err)).not.toContain('secret');
+      expect(err).not.toHaveProperty('headers');
     }
     const auth = mapSdkError(cases[0]?.[0]) as ProviderError;
     expect(auth.message).toBe(
       'Anthropic authentication (status 401): authentication_error: invalid x-api-key',
     );
     expect(auth.apiErrorType).toBe('authentication_error');
+    expect(auth.requestId).toBe('req_1');
     expect(redactSecrets('key sk-ant-api03-abcdef done')).toBe('key [redacted] done');
     const own = new TruncatedOutputError(1, 1, 0);
     expect(mapSdkError(own)).toBe(own);
 
     const failing = fakeClient(() => {
-      throw new Anthropic.RateLimitError(
-        429,
-        body('rate_limit_error', 'slow down'),
-        undefined,
-        headers,
-      );
+      throw api(429, 'rate_limit_error', 'slow down');
     });
     const { provider, logs } = setup(failing.client);
     await expect(provider.mine({ model: opus, digest, effort: 'high' })).rejects.toThrow(
@@ -382,7 +338,9 @@ describe('createOutputFormat', () => {
     expect(format.parse(JSON.stringify(output([pattern()])))).toEqual(output([pattern()]));
     expect(format.lastError()).toBeNull();
     expect(format.parse('{"patterns": [')).toBeNull();
-    expect(format.lastError()).toMatch(/Failed to parse structured output/);
+    expect(format.lastError()).toMatch(/^SyntaxError: /);
+    expect(format.parse('{"patterns": [], "notes": 1}')).toBeNull();
+    expect(format.lastError()).toMatch(/^Error: Failed to parse structured output/);
     expect(format.schema).toEqual(zodOutputFormat(LlmOutputSchema).schema);
   });
 });

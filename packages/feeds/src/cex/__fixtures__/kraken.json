@@ -2,11 +2,23 @@
   {
     "channel": "status",
     "type": "update",
-    "data": [{ "api_version": "v2", "connection_id": 1234567890123456789, "system": "online", "version": "2.0.0" }]
+    "data": [
+      {
+        "api_version": "v2",
+        "connection_id": 1234567890123456789,
+        "system": "online",
+        "version": "2.0.0"
+      }
+    ]
   },
   {
     "method": "subscribe",
-    "result": { "channel": "ticker", "event_trigger": "bbo", "snapshot": true, "symbol": "SOL/USD" },
+    "result": {
+      "channel": "ticker",
+      "event_trigger": "bbo",
+      "snapshot": true,
+      "symbol": "SOL/USD"
+    },
     "success": true,
     "time_in": "2026-10-30T14:21:06.512345Z",
     "time_out": "2026-10-30T14:21:06.513456Z"
@@ -52,5 +64,9 @@
     ]
   },
   { "channel": "heartbeat" },
-  { "method": "pong", "time_in": "2026-10-30T14:21:36.000000Z", "time_out": "2026-10-30T14:21:36.000100Z" }
+  {
+    "method": "pong",
+    "time_in": "2026-10-30T14:21:36.000000Z",
+    "time_out": "2026-10-30T14:21:36.000100Z"
+  }
 ]

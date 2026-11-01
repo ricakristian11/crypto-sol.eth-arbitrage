@@ -56,5 +56,5 @@ export function percentileBigint(values: readonly bigint[], p: number): bigint |
   const clamped = Math.min(1, Math.max(0, p));
   const rank = Math.max(1, Math.ceil(clamped * sorted.length));
   const value = sorted[rank - 1];
-  return value === undefined ? null : value;
+  return value ?? null;
 }

@@ -82,6 +82,8 @@
     "client_id": "",
     "timestamp": "2026-10-30T14:21:08.500000000Z",
     "sequence_num": 3,
-    "events": [{ "current_time": "2026-10-30 14:21:08.5 +0000 UTC m=+2.5", "heartbeat_counter": "7" }]
+    "events": [
+      { "current_time": "2026-10-30 14:21:08.5 +0000 UTC m=+2.5", "heartbeat_counter": "7" }
+    ]
   }
 ]
