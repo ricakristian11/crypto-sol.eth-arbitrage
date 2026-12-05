@@ -1,6 +1,6 @@
 import { canonicalJson, fnv1a32, type MarketDigest, type PatternRule } from '@arb/core';
 import { z } from 'zod';
-import { createCostMeter, type CostMeter } from './cost.js';
+import { createCostMeter, type CostMeter, type CostMeterState } from './cost.js';
 import { MinerBusyError, MinerConfigError, UnknownModelError } from './errors.js';
 import {
   DEFAULT_MODEL,
@@ -53,6 +53,13 @@ export interface MinerDeps {
   provider?: MiningProvider;
   clock?: () => number;
   logger?: Logger;
+  /**
+   * Today's spend as an earlier process saved it (validate it with `CostMeterStateSchema` first). It is
+   * resumed only while its day is the current UTC day, so a restart does not reset the daily budget.
+   */
+  initialSpend?: CostMeterState;
+  /** Called after every metered call with the state to persist; must not throw. */
+  onSpend?: (state: CostMeterState) => void;
   /** SDK retries before a response arrives (anthropic provider). */
   maxRetries?: number;
   /** Wall-clock deadline of one run in ms (anthropic provider); see `DEFAULT_TIMEOUT_MS`. */
@@ -139,7 +146,12 @@ export function createMiner(input: MinerConfigInput, deps: MinerDeps = {}): Mine
   const config = parseMinerConfig(input);
   const logger = deps.logger ?? noopLogger;
   const clock = deps.clock ?? Date.now;
-  const meter = createCostMeter({ dailyBudgetUsd: config.dailyBudgetUsd, clock });
+  const meter = createCostMeter({
+    dailyBudgetUsd: config.dailyBudgetUsd,
+    clock,
+    initial: deps.initialSpend,
+    onRecord: deps.onSpend,
+  });
   const provider = buildProvider(config, deps, meter);
   let inFlight = false;
 
