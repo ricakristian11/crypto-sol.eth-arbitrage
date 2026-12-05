@@ -180,7 +180,7 @@ export class Orchestrator {
       this.logger.info({ intervalMin }, 'periodic mining scheduled');
     }
     this.logger.info(
-      { activeChain: this.active, llmLoaded: this.llm !== null, env: this.config.env },
+      { activeChain: this.active, llmLoaded: this.llm !== null },
       'orchestrator started',
     );
   }

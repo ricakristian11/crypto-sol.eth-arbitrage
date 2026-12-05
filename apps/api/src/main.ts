@@ -62,7 +62,7 @@ process.on('unhandledRejection', (reason: unknown) => {
 
 try {
   await app.listen({ port: config.port, host: config.host });
-  logger.info({ port: config.port, host: config.host, env: config.env }, 'api listening');
+  logger.info({ port: config.port, host: config.host }, 'api listening');
 } catch (error) {
   logger.error({ err: error }, 'listen failed');
   process.exit(1);
