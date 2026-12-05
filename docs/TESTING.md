@@ -9,17 +9,17 @@ helper holds a key or signs anything.
 
 | Level           | Where                                     | Runner / command                                                       | Files |   Tests | What it proves                                                                                                                                                                                                                                                                                                                                                                                     |
 | --------------- | ----------------------------------------- | ---------------------------------------------------------------------- | ----: | ------: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit            | `packages/core/src/**/*.test.ts`          | `pnpm --filter @arb/core test`                                         |    24 |     151 | Money (`bigint`), fee models, arbitrage math and breakeven, paper engine (seeded PRNG, reverts, fill failure), features, ridge regression (recovers known coefficients, walk-forward), rule DSL (schema, normalise, evaluate), simulator, backtest, wire schemas                                                                                                                                   |
-| Unit            | `packages/feeds/src/**/*.test.ts`         | `pnpm --filter @arb/feeds test`                                        |    23 |     103 | CEX parsers against recorded-shape fixtures, Solana account-layout decoding and discovery, Ethereum quoter via a fake EIP-1193 node, retry/backoff, rate limiter, reconnecting WebSocket (loopback `ws` server), simulated and replay feeds, FeedManager health + fallback                                                                                                                         |
-| Unit            | `packages/llm/src/**/*.test.ts`           | `pnpm --filter @arb/llm test`                                          |     8 |      42 | Prompt digest, zod output schema and size caps, model allow-list and pricing, cost meter and daily budget, mock provider, Anthropic provider with a mocked SDK (structured output, refusal, `max_tokens`, safety fallback)                                                                                                                                                                         |
-| Unit (UI)       | `apps/web/src/**/*.test.ts(x)`            | `pnpm --filter @arb/web test` (vitest + jsdom)                         |    11 |      92 | Every panel renders from wire fixtures (`src/__fixtures__/wire.ts`, parsed through the wire schemas), store reducers, typed API client, reconnecting socket client, formatting, rule pretty-printer                                                                                                                                                                                                |
-| Integration     | `apps/api/src/**/*.test.ts`               | `pnpm --filter @arb/api test`                                          |    10 |      64 | Fastify routes end to end on simulated feeds (fixed seed, fake clock): health/config/chain, prices change between ticks, opportunities carry fees + breakeven + gate, paper state/settings/reset, mining with the mock provider, rate limit, prod 403s; WebSocket hub envelopes, close codes and caps; orchestrator (prod never loads `@arb/llm`); `main.ts` boots exactly as Playwright starts it |
-| Infra / scripts | `infra/cdk/test`, `scripts/src/*.test.ts` | `pnpm --filter @arb/infra-cdk test`, `pnpm --filter @arb/scripts test` | 1 + 2 | 39 + 21 | `cdk synth` of every environment with assertions on the template; backtest CLI produces the validation report and the Solana win-rate band holds; fixture recorder dry run                                                                                                                                                                                                                         |
-| End to end      | `e2e/*.spec.ts`                           | `pnpm test:e2e` (Playwright, Chromium)                                 |     5 |      15 | The real dashboard against the real API in simulated mode: the four acceptance steps as a user sees them, plus phone layout and dark mode                                                                                                                                                                                                                                                          |
+| Unit            | `packages/core/src/**/*.test.ts`          | `pnpm --filter @arb/core test`                                         |    24 |     176 | Money (`bigint`), fee models, arbitrage math and breakeven, paper engine (seeded PRNG, reverts, fill failure), features, ridge regression (recovers known coefficients, walk-forward), rule DSL (schema, normalise, evaluate), simulator, backtest, wire schemas                                                                                                                                   |
+| Unit            | `packages/feeds/src/**/*.test.ts`         | `pnpm --filter @arb/feeds test`                                        |    23 |     142 | CEX parsers against recorded-shape fixtures, Solana account-layout decoding and discovery, Ethereum quoter via a fake EIP-1193 node, retry/backoff, rate limiter, reconnecting WebSocket (loopback `ws` server), simulated and replay feeds, FeedManager health + fallback                                                                                                                         |
+| Unit            | `packages/llm/src/**/*.test.ts`           | `pnpm --filter @arb/llm test`                                          |    10 |      76 | Prompt digest, zod output schema and size caps, model allow-list and pricing, cost meter and daily budget, mock provider, Anthropic provider with a mocked SDK (structured output, refusal, `max_tokens`, safety fallback)                                                                                                                                                                         |
+| Unit (UI)       | `apps/web/src/**/*.test.ts(x)`            | `pnpm --filter @arb/web test` (vitest + jsdom)                         |    12 |     135 | Every panel renders from wire fixtures (`src/__fixtures__/wire.ts`, parsed through the wire schemas), store reducers, typed API client, reconnecting socket client, formatting, rule pretty-printer                                                                                                                                                                                                |
+| Integration     | `apps/api/src/**/*.test.ts`               | `pnpm --filter @arb/api test`                                          |    17 |     118 | Fastify routes end to end on simulated feeds (fixed seed, fake clock): health/config/chain, prices change between ticks, opportunities carry fees + breakeven + gate, paper state/settings/reset, mining with the mock provider, rate limit, prod 403s; WebSocket hub envelopes, close codes and caps; orchestrator (prod never loads `@arb/llm`); `main.ts` boots exactly as Playwright starts it |
+| Infra / scripts | `infra/cdk/test`, `scripts/src/*.test.ts` | `pnpm --filter @arb/infra-cdk test`, `pnpm --filter @arb/scripts test` | 1 + 2 | 39 + 22 | `cdk synth` of every environment with assertions on the template; backtest CLI produces the validation report and the Solana win-rate band holds; fixture recorder dry run                                                                                                                                                                                                                         |
+| End to end      | `e2e/*.spec.ts`                           | `pnpm test:e2e` (Playwright, Chromium)                                 |     6 |      16 | The real dashboard against the real API in simulated mode: the four acceptance steps as a user sees them, plus phone layout and dark mode                                                                                                                                                                                                                                                          |
 | Validation      | `scripts` → `docs/VALIDATION.md`          | `pnpm backtest -- --write-docs`                                        |     – |       – | Multi-seed paper-engine run with the published assumptions and the measured win-rate band (acceptance step 4)                                                                                                                                                                                                                                                                                      |
 
-Counts are what `pnpm test` reports at the root: **77 test files, 512 tests** (plus the two opt-in live
-files, 6 tests, skipped by default). Re-count with `pnpm test` after adding tests; the table is a
+Counts are what `pnpm test` reports at the root: **87 test files, 708 tests** (plus the two opt-in live
+files, 7 tests, skipped by default). Re-count with `pnpm test` after adding tests; the table is a
 snapshot, not a contract.
 
 ## 2. Acceptance steps → tests
@@ -41,7 +41,7 @@ pnpm test                         # every vitest project at once (packages, apps
 pnpm --filter @arb/core test      # one package; same for @arb/feeds, @arb/llm, @arb/api, @arb/web, @arb/scripts
 pnpm test:watch                   # vitest in watch mode
 pnpm test:coverage                # v8 coverage for packages/* and apps/*
-pnpm test:e2e                     # Playwright: starts the API (:8787) and Vite (:5173), runs e2e/*.spec.ts; ≈ 45 s
+pnpm test:e2e                     # Playwright: starts the API (:8787) and Vite (:5173), runs e2e/*.spec.ts; ≈ 30 s
 pnpm exec playwright test e2e/paper.spec.ts --headed   # one spec, with a window
 pnpm exec playwright show-report  # HTML report of the last run; traces are kept on failure
 pnpm typecheck && pnpm lint && pnpm exec prettier --check .   # the rest of the gate
@@ -113,7 +113,7 @@ renaming a field is caught only by the live smoke tests below, not by CI.
 Both are skipped unless the variable is set, and are never part of `pnpm test` in CI.
 
 ```bash
-# Real exchange / DEX / RPC endpoints, ≈ 15 s per adapter. Optional SOLANA_RPC_URL, ETH_RPC_URL.
+# Real exchange / DEX / RPC endpoints, ≈ 25 s in total. Optional SOLANA_RPC_URL, ETH_RPC_URL, JUPITER_API_KEY.
 LIVE_FEEDS=1 pnpm --filter @arb/feeds exec vitest run live        # packages/feeds/src/live.test.ts
 
 # One real Claude call through the production code path (structured outputs, cost meter).
@@ -122,6 +122,33 @@ LIVE_LLM=1 ANTHROPIC_API_KEY=... pnpm --filter @arb/llm exec vitest run live   #
 
 Run them when an adapter or the SDK is upgraded, and after an exchange announces an API change.
 They are read-only (public market data, `eth_call`) and spend at most one mining request.
+
+The feeds suite covers Binance, Coinbase and Kraken (WebSocket), the Solana on-chain pools (Raydium,
+Orca, Meteora), Jupiter (aggregator plus the three per-DEX labels) and the four Ethereum DEX venues.
+Its first run against the real endpoints (2026-12-05) found two defects that fixtures written from
+documentation could not: Meteora's pool list has a different shape and is paginated, and Jupiter
+labels the Whirlpool program `Whirlpool`. Both are fixed and pinned by tests, one of them on a
+recorded response (`packages/feeds/src/dex/solana/__fixtures__/meteora-pools.recorded.json`).
+
+Behind an HTTPS proxy (a cloud sandbox, a corporate network) Node needs to be told to use it, and the
+`ws` client needs one more nudge; `scripts/dev/ws-env-proxy.mjs` does that without touching the product:
+
+```bash
+NODE_OPTIONS="--use-env-proxy --import $PWD/scripts/dev/ws-env-proxy.mjs" \
+  LIVE_FEEDS=1 pnpm --filter @arb/feeds exec vitest run live
+# the same prefix runs the whole API on live data: ... APP_ENV=dev FEEDS=live pnpm --filter @arb/api run start:dev
+```
+
+## 6.1 Container smoke test and CI
+
+`scripts/docker-smoke.sh [image]` boots the image the way `infra/docker/docker-compose.yml` does
+(simulated feeds, mock miner, no keys) on a read-only root filesystem and checks that the container
+becomes healthy, serves `/api/health`, `/api/prices` and the dashboard, and does not run as root. It
+exits non-zero for an image that dies at boot (which is how the `pino-pretty` boot crash was found).
+
+`.github/workflows/ci.yml` runs three jobs on every push and pull request: the gate (`typecheck`,
+`lint`, `format:check`, `test`, `build`) and the Playwright suite in a clean `node:22-bookworm`
+container, and `docker build` followed by the smoke script.
 
 ## 7. Validation report
 
