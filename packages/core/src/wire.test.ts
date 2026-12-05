@@ -281,6 +281,22 @@ describe('§6 payload schemas parse genuine samples', () => {
     }
     expect(PricesWireSchema.parse(quotes)).toEqual(quotes);
     expect(PricesWireSchema.safeParse([{ venue: 'x' }]).success).toBe(false);
+    // prices must be positive: a zero or negative price in a replay file cannot be priced
+    for (const patch of [
+      { mid: 0 },
+      { mid: -1 },
+      { buyPrice: 0 },
+      { sellPrice: -0.5 },
+      { bid: 0 },
+      { ask: -1 },
+      { mid: Number.NaN },
+      { buyPrice: Number.POSITIVE_INFINITY },
+    ]) {
+      expect(
+        VenueQuoteWireSchema.safeParse({ ...quotes[0], ...patch }).success,
+        JSON.stringify(Object.keys(patch)),
+      ).toBe(false);
+    }
     expect(PaperTradesWireSchema.parse(trades.map(paperTradeToWire))).toHaveLength(2);
     expect(PaperTradesWireSchema.safeParse(trades).success).toBe(false); // bigint baseAmount must be a string
   });
