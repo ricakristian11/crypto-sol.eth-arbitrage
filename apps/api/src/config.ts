@@ -3,6 +3,7 @@
  * "Rules enforced in code" section lives here and fails fast with one aggregated, readable message.
  * This module never imports `@arb/llm` (prod must not load it), and `publicConfig()` never exposes keys.
  */
+import net from 'node:net';
 import path from 'node:path';
 import {
   CEX_VENUE_IDS,
@@ -298,6 +299,24 @@ function insideRoot(target: string, root: string): boolean {
   return target === root || target.startsWith(root + path.sep);
 }
 
+/**
+ * One TRUST_PROXY entry: an IPv4/IPv6 address, optionally with a prefix length. Mirrors what
+ * Fastify's proxy-addr compiles (it throws on anything else, including a zero prefix), so a typo
+ * is reported here with the variable name instead of crashing buildServer with a bare TypeError.
+ */
+function isProxyEntry(entry: string): boolean {
+  const slash = entry.lastIndexOf('/');
+  const address = slash === -1 ? entry : entry.slice(0, slash);
+  // No zone ids (`fe80::1%eth0`): a forwarded address never carries one.
+  const family = address.includes('%') ? 0 : net.isIP(address);
+  if (family === 0) return false;
+  if (slash === -1) return true;
+  const prefix = entry.slice(slash + 1);
+  if (!/^\d{1,3}$/.test(prefix)) return false;
+  const bits = Number(prefix);
+  return bits >= 1 && bits <= (family === 4 ? 32 : 128);
+}
+
 /** Resolved data locations: `null` = switched off with an empty string. */
 interface DataPaths {
   dataDir: string;
@@ -376,8 +395,10 @@ function crossChecks(raw: RawConfig, paths: DataPaths, cwd: string): string[] {
   }
   if (raw.TRUST_PROXY !== undefined) {
     for (const entry of splitList(raw.TRUST_PROXY)) {
-      if (!/^[0-9a-fA-F.:]+(\/\d{1,3})?$/.test(entry)) {
-        issues.push(`TRUST_PROXY: '${entry}' is not an IP address or CIDR`);
+      if (!isProxyEntry(entry)) {
+        issues.push(
+          `TRUST_PROXY: '${entry}' is not an IP address or CIDR (prefix 1-32 for IPv4, 1-128 for IPv6)`,
+        );
       }
     }
   }
