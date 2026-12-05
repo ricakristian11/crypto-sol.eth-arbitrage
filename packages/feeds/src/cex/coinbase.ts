@@ -1,6 +1,6 @@
 import type { Chain } from '@arb/core';
 import { z } from 'zod';
-import { FeedParseError } from '../errors.js';
+import { FeedParseError, FeedSubscriptionError } from '../errors.js';
 import { safeJsonParse } from '../util/json.js';
 import { toPositiveNumber } from '../util/numbers.js';
 import { CexFeed, type CexFeedOptions, type CexProtocol, type CexTickEvent } from './common.js';
@@ -37,11 +37,19 @@ const FrameSchema = z.object({
   events: z.array(z.unknown()).optional(),
 });
 
+/** Answer to a request the server refuses (bad product, rate limit): no `channel`, a `message`. */
+const ErrorFrameSchema = z.object({ type: z.literal('error'), message: z.string().optional() });
+
 /** Channels that carry no prices and are expected: heartbeats, subscription acks. */
 const SILENT_CHANNELS = new Set(['heartbeats', 'subscriptions']);
 
 export function parseCoinbaseMessage(text: string): CexTickEvent[] {
   const raw = safeJsonParse(text);
+  const rejection = ErrorFrameSchema.safeParse(raw);
+  if (rejection.success) {
+    // The only requests this client sends are subscriptions.
+    throw new FeedSubscriptionError(rejection.data.message ?? 'no reason given');
+  }
   const frame = FrameSchema.safeParse(raw);
   if (!frame.success) {
     throw new FeedParseError(`unexpected Coinbase frame: ${frame.error.issues[0]?.message ?? '?'}`);

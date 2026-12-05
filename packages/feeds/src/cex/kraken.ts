@@ -1,6 +1,6 @@
 import type { Chain } from '@arb/core';
 import { z } from 'zod';
-import { FeedParseError } from '../errors.js';
+import { FeedParseError, FeedSubscriptionError } from '../errors.js';
 import { safeJsonParse } from '../util/json.js';
 import { toPositiveNumber } from '../util/numbers.js';
 import { CexFeed, type CexFeedOptions, type CexProtocol, type CexTickEvent } from './common.js';
@@ -36,7 +36,13 @@ const TickerFrameSchema = z.object({
 });
 
 const ChannelFrameSchema = z.object({ channel: z.string() });
-const MethodFrameSchema = z.object({ method: z.string(), success: z.boolean().optional() });
+const MethodFrameSchema = z.object({
+  method: z.string(),
+  success: z.boolean().optional(),
+  /** Present on a refused request, e.g. `Currency pair not supported SOL/USD`. */
+  error: z.string().optional(),
+  symbol: z.string().optional(),
+});
 
 /** Channels without prices: heartbeat and connection status. */
 const SILENT_CHANNELS = new Set(['heartbeat', 'status']);
@@ -47,7 +53,15 @@ export function parseKrakenMessage(text: string): CexTickEvent[] {
   const raw = safeJsonParse(text);
   const method = MethodFrameSchema.safeParse(raw);
   if (method.success) {
-    if (SILENT_METHODS.has(method.data.method)) return [];
+    const { method: name, success, error, symbol } = method.data;
+    if (name === 'subscribe' && success === false) {
+      // Not an acknowledgement: the socket stays open but no ticker will ever arrive.
+      throw new FeedSubscriptionError(
+        error ?? 'no reason given',
+        symbol === undefined ? undefined : KRAKEN_SYMBOLS.get(symbol),
+      );
+    }
+    if (SILENT_METHODS.has(name)) return [];
     throw new FeedParseError(`unexpected Kraken method frame '${method.data.method}'`);
   }
   const channel = ChannelFrameSchema.safeParse(raw);

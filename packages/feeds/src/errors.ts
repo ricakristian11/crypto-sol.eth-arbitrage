@@ -1,3 +1,5 @@
+import type { Chain } from '@arb/core';
+
 /** Base class for every error thrown by @arb/feeds (AGENTS.md: typed errors, never swallowed). */
 export class FeedError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -29,6 +31,19 @@ export class FeedTimeoutError extends FeedError {}
 /** An operation was cancelled through an AbortSignal. */
 export class FeedAbortError extends FeedError {
   constructor(message = 'aborted') {
+    super(message);
+  }
+}
+
+/**
+ * An exchange refused a subscription request (Kraken `success: false`, Coinbase `type: "error"`).
+ * `chain` is set when the refusal names one symbol; without it the whole connection is affected.
+ */
+export class FeedSubscriptionError extends FeedError {
+  constructor(
+    message: string,
+    readonly chain?: Chain,
+  ) {
     super(message);
   }
 }
