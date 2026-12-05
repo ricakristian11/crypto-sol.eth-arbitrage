@@ -1,8 +1,8 @@
 # Validation report
 
-> Generated 2026-10-31T19:34:39.710Z by `pnpm backtest` (@arb/core 0.1.0) from 6 seeds × 2 chains × 120 simulated minutes at 1000 ms ticks.
+> Generated 2026-12-05T18:46:14.355Z by `pnpm backtest` (@arb/core 0.1.0) from 6 seeds × 2 chains × 120 simulated minutes at 1000 ms ticks.
 >
-> **Solana mean win rate 53.5 %: inside the published 50.0 %–65.0 % band.**
+> **Solana mean win rate 53.9 %: inside the published 50.0 %–65.0 % band.**
 
 ## Purpose and caveats
 
@@ -39,33 +39,33 @@ Caveats, in order of importance:
 
 | seed     | trades | filled | reverted | failed | win rate | filled-only win | fail rate | realised PnL | max drawdown | avg net bps |
 | -------- | -----: | -----: | -------: | -----: | -------: | --------------: | --------: | -----------: | -----------: | ----------: |
-| 42       |    165 |     96 |        6 |     63 |   57.0 % |          97.9 % |    38.2 % |     +$123.55 |        $0.17 |        7.49 |
-| 7        |    150 |     79 |        2 |     69 |   51.3 % |          97.5 % |    46.0 % |      +$87.30 |        $3.55 |        5.82 |
-| 123      |    194 |    104 |        4 |     86 |   52.1 % |          97.1 % |    44.3 % |     +$145.23 |        $5.06 |        7.49 |
-| 2024     |    233 |    120 |        4 |    109 |   51.1 % |          99.2 % |    46.8 % |     +$147.67 |        $0.56 |        6.34 |
-| 1        |    253 |    141 |        6 |    106 |   55.3 % |          99.3 % |    41.9 % |     +$177.51 |        $0.51 |        7.02 |
-| 99       |    189 |    102 |        3 |     84 |   54.0 % |         100.0 % |    44.4 % |     +$135.31 |        $0.01 |        7.16 |
-| **mean** |  197.3 |    107 |      4.2 |   86.2 |   53.5 % |          98.5 % |    43.6 % |     +$136.10 |        $1.64 |        6.88 |
-| **min**  |    150 |     79 |        2 |     63 |   51.1 % |          97.1 % |    38.2 % |      +$87.30 |        $0.01 |        5.82 |
-| **max**  |    253 |    141 |        6 |    109 |   57.0 % |         100.0 % |    46.8 % |     +$177.51 |        $5.06 |        7.49 |
+| 42       |    247 |    144 |        7 |     96 |   57.1 % |          97.9 % |    38.9 % |     +$183.66 |        $1.58 |        7.44 |
+| 7        |    169 |     89 |        3 |     77 |   51.5 % |          97.8 % |    45.6 % |     +$110.11 |        $3.56 |        6.52 |
+| 123      |    283 |    164 |        4 |    115 |   55.8 % |          96.3 % |    40.6 % |     +$207.61 |        $5.04 |        7.34 |
+| 2024     |    350 |    184 |        6 |    160 |   51.4 % |          97.8 % |    45.7 % |     +$197.68 |        $0.69 |        5.65 |
+| 1        |    357 |    196 |        5 |    156 |   54.1 % |          98.5 % |    43.7 % |     +$232.96 |        $3.59 |        6.53 |
+| 99       |    337 |    182 |        2 |    153 |   53.4 % |          98.9 % |    45.4 % |     +$223.90 |        $0.17 |        6.64 |
+| **mean** |  290.5 |  159.8 |      4.5 |  126.2 |   53.9 % |          97.9 % |    43.3 % |     +$192.65 |        $2.44 |        6.68 |
+| **min**  |    169 |     89 |        2 |     77 |   51.4 % |          96.3 % |    38.9 % |     +$110.11 |        $0.17 |        5.65 |
+| **max**  |    357 |    196 |        7 |    160 |   57.1 % |          98.9 % |    45.7 % |     +$232.96 |        $5.04 |        7.44 |
 
 ### Regression signal and the regression gate replayed through `backtest()`
 
-| seed     |  OOS n | OOS hit rate | MAE (bps) |     R² | exec-aware hit | exec-aware avg bps | raw hit | raw avg bps |
-| -------- | -----: | -----------: | --------: | -----: | -------------: | -----------------: | ------: | ----------: |
-| 42       |    984 |       91.0 % |      3.70 |  0.747 |         54.8 % |               6.93 |  94.5 % |       12.80 |
-| 7        |    743 |       91.1 % |      4.43 |  0.699 |         54.4 % |               6.52 |  95.5 % |       12.33 |
-| 123      |    892 |       90.0 % |      4.79 | -0.012 |         53.7 % |               7.31 |  95.6 % |       14.15 |
-| 2024     |   1251 |       92.2 % |      2.81 |  0.811 |         56.4 % |               6.44 |  95.8 % |       11.78 |
-| 1        |   1100 |       90.0 % |      4.00 |  0.539 |         55.4 % |               6.94 |  96.0 % |       12.58 |
-| 99       |   1082 |       88.5 % |      3.79 |  0.638 |         56.4 % |               6.72 |  97.1 % |       12.39 |
-| **mean** | 1008.7 |       90.5 % |      3.92 |  0.570 |         55.2 % |               6.81 |  95.7 % |       12.67 |
-| **min**  |    743 |       88.5 % |      2.81 | -0.012 |         53.7 % |               6.44 |  94.5 % |       11.78 |
-| **max**  |   1251 |       92.2 % |      4.79 |  0.811 |         56.4 % |               7.31 |  97.1 % |       14.15 |
+| seed     |  OOS n | OOS hit rate | MAE (bps) |    R² | exec-aware hit | exec-aware avg bps | raw hit | raw avg bps |
+| -------- | -----: | -----------: | --------: | ----: | -------------: | -----------------: | ------: | ----------: |
+| 42       |    984 |       91.5 % |      3.61 | 0.758 |         54.6 % |               7.09 |  94.7 % |       13.14 |
+| 7        |    743 |       91.9 % |      4.06 | 0.736 |         54.5 % |               6.77 |  96.4 % |       12.82 |
+| 123      |    892 |       91.5 % |      3.79 | 0.710 |         53.6 % |               7.08 |  94.7 % |       13.65 |
+| 2024     |   1250 |       93.0 % |      2.63 | 0.841 |         56.6 % |               6.54 |  96.3 % |       12.00 |
+| 1        |   1100 |       90.5 % |      3.47 | 0.767 |         55.2 % |               6.96 |  95.8 % |       12.64 |
+| 99       |   1082 |       90.5 % |      3.47 | 0.719 |         56.3 % |               6.85 |  97.3 % |       12.64 |
+| **mean** | 1008.5 |       91.5 % |      3.50 | 0.755 |         55.1 % |               6.88 |  95.9 % |       12.81 |
+| **min**  |    743 |       90.5 % |      2.63 | 0.710 |         53.6 % |               6.54 |  94.7 % |       12.00 |
+| **max**  |   1250 |       93.0 % |      4.06 | 0.841 |         56.6 % |               7.09 |  97.3 % |       13.65 |
 
 ### Interpretation
 
-Over 6 seeds of 120 simulated minutes, Solana took 150–253 paper trades per run with a mean win rate of 53.5 % (range 51.1 %–57.0 %) and a mean realised PnL of +$136.10 (+$87.30…+$177.51). The mean sits inside the published 50.0 %–65.0 % band. Filled trades won 98.5 % of the time: 600 ms of latency rarely erases a dislocation that decays over seconds, so the win rate is essentially (1 − fail rate − revert share) × filled-only win rate = (1 − 43.6 % − 2.1 %) × 98.5 % = 53.5 %, i.e. a statement about the fill-failure parameter (base 0.25, +0.01 per bps, cap 0.55) rather than about the gate. 4.2 trades per run reverted (atomic DEX→DEX legs whose re-priced net was ≤ 0, costing network fees only). Replaying the regression gate over the recorded snapshots, the execution-aware backtest reports a 55.2 % hit rate and 6.81 bps per trade, against 95.7 % and 12.67 bps for the raw re-priced score: the raw score overstates the hit rate by 41 points, which is why rule activation uses the execution-aware scorer. The execution-aware hit rate is within 1.7 points of the paper win rate, so the backtest scorer and the paper engine tell the same story. The walk-forward ridge model predicted the sign of the realised net 90.5 % of the time out-of-sample (MAE 3.9 bps, R² 0.57, n ≈ 1008.7), with a positive R². Net of everything the paper searcher is profitable on Solana, with a mean maximum drawdown of $1.64.
+Over 6 seeds of 120 simulated minutes, Solana took 169–357 paper trades per run with a mean win rate of 53.9 % (range 51.4 %–57.1 %) and a mean realised PnL of +$192.65 (+$110.11…+$232.96). The mean sits inside the published 50.0 %–65.0 % band. Filled trades won 97.9 % of the time: 600 ms of latency rarely erases a dislocation that decays over seconds, so the win rate is essentially (1 − fail rate − revert share) × filled-only win rate = (1 − 43.3 % − 1.5 %) × 97.9 % = 54.0 %, i.e. a statement about the fill-failure parameter (base 0.25, +0.01 per bps, cap 0.55) rather than about the gate. 4.5 trades per run reverted (atomic DEX→DEX legs whose re-priced net was ≤ 0, costing network fees only). Replaying the regression gate over the recorded snapshots, the execution-aware backtest reports a 55.1 % hit rate and 6.88 bps per trade, against 95.9 % and 12.81 bps for the raw re-priced score: the raw score overstates the hit rate by 41 points, which is why rule activation uses the execution-aware scorer. The execution-aware hit rate is within 1.3 points of the paper win rate, so the backtest scorer and the paper engine tell the same story. The walk-forward ridge model predicted the sign of the realised net 91.5 % of the time out-of-sample (MAE 3.5 bps, R² 0.76, n ≈ 1008.5), with a positive R². Net of everything the paper searcher is profitable on Solana, with a mean maximum drawdown of $2.44.
 
 ## Ethereum
 
@@ -73,33 +73,33 @@ Over 6 seeds of 120 simulated minutes, Solana took 150–253 paper trades per ru
 
 | seed     | trades | filled | reverted | failed | win rate | filled-only win | fail rate | realised PnL | max drawdown | avg net bps |
 | -------- | -----: | -----: | -------: | -----: | -------: | --------------: | --------: | -----------: | -----------: | ----------: |
-| 42       |     40 |     14 |        2 |     24 |   15.0 % |          42.9 % |    60.0 % |      −$52.15 |       $52.15 |      −13.04 |
-| 7        |     31 |      3 |        2 |     26 |    6.5 % |          66.7 % |    83.9 % |      −$36.79 |       $36.79 |      −11.87 |
-| 123      |     49 |     19 |        2 |     28 |   16.3 % |          42.1 % |    57.1 % |      −$43.92 |       $43.92 |       −8.96 |
-| 2024     |     49 |     11 |        6 |     32 |    6.1 % |          27.3 % |    65.3 % |      −$78.36 |       $78.36 |      −15.99 |
-| 1        |     47 |     12 |        3 |     32 |   10.6 % |          41.7 % |    68.1 % |      −$73.08 |       $73.08 |      −15.55 |
-| 99       |     26 |      5 |        2 |     19 |    0.0 % |           0.0 % |    73.1 % |      −$46.73 |       $46.73 |      −17.97 |
-| **mean** |   40.3 |   10.7 |      2.8 |   26.8 |    9.1 % |          36.8 % |    67.9 % |      −$55.17 |       $55.17 |      −13.90 |
-| **min**  |     26 |      3 |        2 |     19 |    0.0 % |           0.0 % |    57.1 % |      −$78.36 |       $36.79 |      −17.97 |
-| **max**  |     49 |     19 |        6 |     32 |   16.3 % |          66.7 % |    83.9 % |      −$36.79 |       $78.36 |       −8.96 |
+| 42       |     31 |     12 |        0 |     19 |   16.1 % |          41.7 % |    61.3 % |      −$41.93 |       $41.93 |      −13.53 |
+| 7        |     30 |      2 |        1 |     27 |    3.3 % |          50.0 % |    90.0 % |      −$41.34 |       $41.34 |      −13.78 |
+| 123      |     61 |     21 |        1 |     39 |   19.7 % |          57.1 % |    63.9 % |      −$58.27 |       $58.27 |       −9.55 |
+| 2024     |     49 |     10 |        3 |     36 |    6.1 % |          30.0 % |    73.5 % |      −$75.18 |       $75.18 |      −15.34 |
+| 1        |     36 |      8 |        5 |     23 |   19.4 % |          87.5 % |    63.9 % |      −$39.23 |       $39.47 |      −10.90 |
+| 99       |     10 |      2 |        0 |      8 |   10.0 % |          50.0 % |    80.0 % |      −$14.80 |       $14.80 |      −14.80 |
+| **mean** |   36.2 |    9.2 |      1.7 |   25.3 |   12.5 % |          52.7 % |    72.1 % |      −$45.12 |       $45.16 |      −12.98 |
+| **min**  |     10 |      2 |        0 |      8 |    3.3 % |          30.0 % |    61.3 % |      −$75.18 |       $14.80 |      −15.34 |
+| **max**  |     61 |     21 |        5 |     39 |   19.7 % |          87.5 % |    90.0 % |      −$14.80 |       $75.18 |       −9.55 |
 
 ### Regression signal and the regression gate replayed through `backtest()`
 
-| seed     |  OOS n | OOS hit rate | MAE (bps) |     R² | exec-aware hit | exec-aware avg bps | raw hit | raw avg bps |
-| -------- | -----: | -----------: | --------: | -----: | -------------: | -----------------: | ------: | ----------: |
-| 42       |   3498 |       81.4 % |     20.24 | -2.351 |         16.0 % |              −9.59 |  61.7 % |        2.96 |
-| 7        |   2204 |       84.1 % |     15.64 |  0.219 |         16.2 % |             −10.06 |  70.0 % |       12.20 |
-| 123      |   4077 |       81.4 % |     18.66 | -1.304 |         16.2 % |              −8.51 |  67.6 % |       11.81 |
-| 2024     |   3854 |       78.9 % |     17.64 | -3.270 |         14.0 % |             −13.90 |  51.5 % |       −0.04 |
-| 1        |   2963 |       81.5 % |     13.60 |  0.101 |         17.5 % |             −11.32 |  61.0 % |        3.79 |
-| 99       |   1538 |       81.4 % |     15.24 | -0.905 |         12.5 % |             −14.00 |  49.1 % |       −5.32 |
-| **mean** | 3022.3 |       81.5 % |     16.84 | -1.252 |         15.4 % |             −11.23 |  60.1 % |        4.23 |
-| **min**  |   1538 |       78.9 % |     13.60 | -3.270 |         12.5 % |             −14.00 |  49.1 % |       −5.32 |
-| **max**  |   4077 |       84.1 % |     20.24 |  0.219 |         17.5 % |              −8.51 |  70.0 % |       12.20 |
+| seed     | OOS n | OOS hit rate | MAE (bps) |    R² | exec-aware hit | exec-aware avg bps | raw hit | raw avg bps |
+| -------- | ----: | -----------: | --------: | ----: | -------------: | -----------------: | ------: | ----------: |
+| 42       |  3497 |       81.7 % |     18.26 | 0.105 |         17.7 % |              −8.67 |  65.5 % |        4.81 |
+| 7        |  2199 |       84.4 % |     14.95 | 0.262 |         16.4 % |             −10.14 |  70.3 % |       11.80 |
+| 123      |  4072 |       82.8 % |     17.50 | 0.220 |         16.9 % |              −8.65 |  68.8 % |       11.84 |
+| 2024     |  3854 |       80.1 % |     16.22 | 0.155 |         14.5 % |             −14.03 |  59.7 % |        2.77 |
+| 1        |  2952 |       82.5 % |     13.06 | 0.217 |         20.3 % |              −9.61 |  72.8 % |        7.23 |
+| 99       |  1534 |       81.1 % |     14.60 | 0.116 |         15.9 % |             −13.78 |  73.3 % |        5.46 |
+| **mean** |  3018 |       82.1 % |     15.77 | 0.179 |         17.0 % |             −10.81 |  68.4 % |        7.32 |
+| **min**  |  1534 |       80.1 % |     13.06 | 0.105 |         14.5 % |             −14.03 |  59.7 % |        2.77 |
+| **max**  |  4072 |       84.4 % |     18.26 | 0.262 |         20.3 % |              −8.65 |  73.3 % |       11.84 |
 
 ### Interpretation
 
-Over 6 seeds of 120 simulated minutes, Ethereum took 26–49 paper trades per run with a mean win rate of 9.1 % (range 0.0 %–16.3 %) and a mean realised PnL of −$55.17 (−$78.36…−$36.79). Even filled trades won only 36.8 % of the time: re-pricing both legs 12000 ms later is where the edge disappears, and 67.9 % of sends failed outright on top of that (fill-failure base 0.4, +0.015 per bps, cap 0.8). 2.8 trades per run reverted (atomic DEX→DEX legs whose re-priced net was ≤ 0, costing network fees only). Replaying the regression gate over the recorded snapshots, the execution-aware backtest reports a 15.4 % hit rate and −11.23 bps per trade, against 60.1 % and 4.23 bps for the raw re-priced score: the raw score overstates the hit rate by 45 points, which is why rule activation uses the execution-aware scorer. The execution-aware hit rate is within 6.3 points of the paper win rate, so the backtest scorer and the paper engine tell the same story. The walk-forward ridge model predicted the sign of the realised net 81.5 % of the time out-of-sample (MAE 16.8 bps, R² -1.25, n ≈ 3022.3), although the negative R² shows the magnitude is not well explained. Net of everything the paper searcher loses money on Ethereum (mean maximum drawdown $55.17); this is the honest outcome for a non-integrated searcher and is shown rather than tuned away.
+Over 6 seeds of 120 simulated minutes, Ethereum took 10–61 paper trades per run with a mean win rate of 12.5 % (range 3.3 %–19.7 %) and a mean realised PnL of −$45.12 (−$75.18…−$14.80). Even filled trades won only 52.7 % of the time: re-pricing both legs 12000 ms later is where the edge disappears, and 72.1 % of sends failed outright on top of that (fill-failure base 0.4, +0.015 per bps, cap 0.8). 1.7 trades per run reverted (atomic DEX→DEX legs whose re-priced net was ≤ 0, costing network fees only). Replaying the regression gate over the recorded snapshots, the execution-aware backtest reports a 17.0 % hit rate and −10.81 bps per trade, against 68.4 % and 7.32 bps for the raw re-priced score: the raw score overstates the hit rate by 51 points, which is why rule activation uses the execution-aware scorer. The execution-aware hit rate is within 4.5 points of the paper win rate, so the backtest scorer and the paper engine tell the same story. The walk-forward ridge model predicted the sign of the realised net 82.1 % of the time out-of-sample (MAE 15.8 bps, R² 0.18, n ≈ 3018), with a positive R². Net of everything the paper searcher loses money on Ethereum (mean maximum drawdown $45.16); this is the honest outcome for a non-integrated searcher and is shown rather than tuned away.
 
 ## What would change with live data
 
