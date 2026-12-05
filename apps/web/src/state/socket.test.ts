@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WsEnvelope } from '@arb/core/wire';
 import { OPPORTUNITY, T0 } from '../__fixtures__/wire.js';
-import type { WebSocketLike } from './socket.js';
+import type { SocketClientOptions, WebSocketLike } from './socket.js';
 import { WS_OPEN, backoffDelay, createSocketClient, wsUrlFor } from './socket.js';
 import type { ConnectionStatus } from './store.js';
 
@@ -45,7 +45,7 @@ interface Harness {
   chain: 'solana' | 'ethereum';
 }
 
-function harness() {
+function harness(overrides: Partial<SocketClientOptions> = {}) {
   const h: Harness = { envelopes: [], statuses: [], errors: [], timers: [], chain: 'solana' };
   FakeSocket.instances = [];
   const client = createSocketClient({
@@ -66,9 +66,13 @@ function harness() {
     cancel: (handle) => {
       h.timers = h.timers.filter((t) => t !== handle);
     },
+    ...overrides,
   });
   return { h, client };
 }
+
+const quotesFrame = (ts: number, chain: 'solana' | 'ethereum' = 'solana'): string =>
+  JSON.stringify({ type: 'quotes', chain, ts, payload: [] } satisfies WsEnvelope);
 
 describe('wsUrlFor / backoffDelay', () => {
   it('derives the socket URL from the page origin', () => {
@@ -196,5 +200,101 @@ describe('createSocketClient', () => {
     expect(h.errors).toEqual(['WebSocket: SecurityError']);
     expect(h.timers).toHaveLength(1);
     client.stop();
+  });
+});
+
+describe('createSocketClient: staleness watchdog', () => {
+  it('closes a socket that went silent and reconnects, so REST polling can take over', () => {
+    // Half-open connection (laptop sleep, a proxy dropping the flow): no close event ever comes.
+    const { h, client } = harness();
+    client.start();
+    const ws = FakeSocket.instances[0]!;
+    ws.open();
+    ws.message(quotesFrame(T0));
+    ws.message(quotesFrame(T0 + 1000));
+    // 1 s ticks: silence for the 15 s floor means the stream is dead.
+    expect(h.timers.map((t) => t.ms)).toEqual([15_000]);
+    expect(h.statuses.at(-1)).toBe('open');
+    h.timers.shift()!.fn();
+    expect(ws.closed).toEqual([{ code: 4000, reason: 'no data' }]);
+    expect(h.statuses.at(-1)).toBe('reconnecting');
+    expect(h.timers.map((t) => t.ms)).toEqual([100]);
+    // Whatever the dead socket still reports is ignored.
+    ws.message(quotesFrame(T0 + 2000));
+    ws.drop();
+    expect(h.envelopes).toHaveLength(2);
+    expect(h.timers).toHaveLength(1);
+    h.timers.shift()!.fn();
+    expect(FakeSocket.instances).toHaveLength(2);
+    const next = FakeSocket.instances[1]!;
+    next.open();
+    expect(h.statuses.at(-1)).toBe('open');
+    expect(next.sent).toEqual([JSON.stringify({ type: 'hello', chain: 'solana' })]);
+  });
+
+  it('re-arms on every valid envelope and only on valid ones', () => {
+    const { h, client } = harness({ staleAfterMs: 5_000 });
+    client.start();
+    const ws = FakeSocket.instances[0]!;
+    ws.open();
+    const armedOnOpen = h.timers[0];
+    expect(h.timers).toHaveLength(1);
+    ws.message(quotesFrame(T0));
+    expect(h.timers).toHaveLength(1);
+    const armedOnFrame = h.timers[0];
+    expect(armedOnFrame).not.toBe(armedOnOpen);
+    ws.message('not json');
+    ws.message(JSON.stringify({ type: 'quotes', chain: 'mars', ts: T0, payload: [] }));
+    expect(h.timers).toEqual([armedOnFrame]);
+    ws.message(quotesFrame(T0 + 1000));
+    expect(h.timers.map((t) => t.ms)).toEqual([5_000]);
+    expect(h.timers[0]).not.toBe(armedOnFrame);
+    expect(h.statuses.at(-1)).toBe('open');
+  });
+
+  it('waits three tick intervals of the observed cadence, within the floor and the cap', () => {
+    // TICK_INTERVAL_MS is configurable up to 60 s; the client learns it from the quotes stream.
+    const { h, client } = harness();
+    client.start();
+    const ws = FakeSocket.instances[0]!;
+    ws.open();
+    // Cadence unknown: only the cap applies, a slow stream must not flap.
+    expect(h.timers.map((t) => t.ms)).toEqual([180_000]);
+    ws.message(quotesFrame(T0));
+    expect(h.timers.map((t) => t.ms)).toEqual([180_000]);
+    ws.message(quotesFrame(T0 + 10_000));
+    expect(h.timers.map((t) => t.ms)).toEqual([30_000]);
+    ws.message(quotesFrame(T0 + 70_000));
+    expect(h.timers.map((t) => t.ms)).toEqual([180_000]);
+    // Another chain's first tick after a re-hello says nothing about the cadence.
+    ws.message(quotesFrame(T0 + 70_500, 'ethereum'));
+    expect(h.timers.map((t) => t.ms)).toEqual([180_000]);
+    ws.message(quotesFrame(T0 + 72_500, 'ethereum'));
+    expect(h.timers.map((t) => t.ms)).toEqual([15_000]);
+  });
+
+  it('stop and a normal close cancel the watchdog; staleAfterMs 0 turns it off', () => {
+    const first = harness();
+    first.client.start();
+    FakeSocket.instances[0]!.open();
+    expect(first.h.timers).toHaveLength(1);
+    first.client.stop();
+    expect(first.h.timers).toEqual([]);
+
+    const second = harness();
+    second.client.start();
+    const ws = FakeSocket.instances[0]!;
+    ws.open();
+    ws.drop();
+    // Only the reconnect timer is left.
+    expect(second.h.timers.map((t) => t.ms)).toEqual([100]);
+    second.client.stop();
+
+    const off = harness({ staleAfterMs: 0 });
+    off.client.start();
+    FakeSocket.instances[0]!.open();
+    FakeSocket.instances[0]!.message(quotesFrame(T0));
+    expect(off.h.timers).toEqual([]);
+    off.client.stop();
   });
 });

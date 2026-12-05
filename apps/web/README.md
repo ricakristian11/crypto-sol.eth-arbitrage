@@ -33,7 +33,11 @@ errors (dismissable). Dark mode follows `prefers-color-scheme`; all colours are 
 - `src/state/api.ts`: typed `fetch` helpers for every §6 endpoint; responses validated with the wire schemas;
   failures come back as `ApiResult` errors and are shown in the UI, never thrown.
 - `src/state/socket.ts`: reconnecting WebSocket client (`{origin→ws}/ws`), sends `{ type: 'hello', chain }`,
-  validates every frame with `WsEnvelopeSchema`, full-jitter exponential backoff.
+  validates every frame with `WsEnvelopeSchema`, full-jitter exponential backoff. A staleness watchdog closes a
+  socket that delivers no valid envelope for 3 tick intervals (interval learned from consecutive `quotes`
+  envelopes; never less than `staleAfterMs` = 15 s, never more than `maxStaleAfterMs` = 180 s, which also applies
+  until two ticks were seen; `staleAfterMs: 0` disables it), so a half-open connection becomes `WS reconnecting`
+  and REST polling takes over instead of the page freezing on "WS open".
 - `src/state/store.ts`: `useSyncExternalStore` store keyed by chain (quotes, opportunities, paper state, trades,
   patterns, signals, feeds, price history) plus config, health, models, connection and errors.
 - `src/state/actions.ts`: bootstrap (config → health → models → chain view), chain switch, settings, reset,
