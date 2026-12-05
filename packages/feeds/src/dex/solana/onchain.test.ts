@@ -49,6 +49,10 @@ interface FakeChain {
   accounts: Map<string, Uint8Array>;
   fees: number[];
   fail: Error | null;
+  /** Number of upcoming requests that are accepted and never answered. */
+  stall: number;
+  /** Abort signals of the stalled requests, to check that a timed-out attempt is cancelled. */
+  stalled: (AbortSignal | undefined)[];
 }
 
 /**
@@ -62,10 +66,17 @@ function createFakeChain(): FakeChain {
     accounts: new Map(),
     fees: [1_000, 5_000, 20_000, 100_000, 25_000],
     fail: null,
-    transport: <T>({ payload }: { payload: unknown }): Promise<T> => {
+    stall: 0,
+    stalled: [],
+    transport: <T>({ payload, signal }: { payload: unknown; signal?: AbortSignal }): Promise<T> => {
       const request = payload as JsonRpcRequest;
       chain.requests.push(request);
       if (chain.fail !== null) return Promise.reject(chain.fail);
+      if (chain.stall > 0) {
+        chain.stall -= 1;
+        chain.stalled.push(signal);
+        return new Promise<T>(() => undefined);
+      }
       let result: unknown;
       switch (request.method) {
         case 'getMultipleAccounts': {
@@ -343,6 +354,48 @@ describe('SolanaOnchainAdapter', () => {
     await clock.advanceAsync(2_000, 250);
     expect(sink.quotes.length).toBeGreaterThan(0);
     expect(sink.lastStatus()?.health).toBe('live');
+    await adapter.stop();
+  });
+
+  it('bounds a stalled RPC response on the clock and recovers on the retry', async () => {
+    const { clock, chain, adapter } = setup();
+    const sink = createRecordingSink();
+    const methods = (): string[] => chain.requests.map((r) => r.method);
+    chain.stall = 1; // the first request (priority fees) is accepted and never answered
+    await adapter.start(sink);
+    await clock.advanceAsync(4_500, 250);
+    expect(methods()).toEqual(['getRecentPrioritizationFees']);
+    expect(sink.quotes).toHaveLength(0);
+    await clock.advanceAsync(1_000, 250); // 5 s: the attempt times out and is retried at once
+    expect(chain.stalled[0]?.aborted).toBe(true);
+    expect(methods()).toEqual([
+      'getRecentPrioritizationFees',
+      'getRecentPrioritizationFees',
+      'getMultipleAccounts',
+    ]);
+    expect(sink.quotes.map((q) => q.venue)).toEqual(['raydium', 'orca', 'meteora']);
+    expect(sink.lastStatus()?.health).toBe('live');
+    // The same bound applies to the account read of a later tick.
+    chain.stall = 1;
+    await clock.advanceAsync(4_500, 250);
+    expect(chain.stalled).toHaveLength(2);
+    expect(sink.quotes).toHaveLength(3);
+    await clock.advanceAsync(2_500, 250);
+    expect(chain.stalled[1]?.aborted).toBe(true);
+    expect(sink.quotes.length).toBeGreaterThanOrEqual(6);
+    expect(sink.lastStatus()?.health).toBe('live');
+    await adapter.stop();
+  });
+
+  it('reports a node that never answers as down with a timeout message', async () => {
+    const { clock, chain, adapter } = setup();
+    const sink = createRecordingSink();
+    chain.stall = Number.POSITIVE_INFINITY;
+    await adapter.start(sink);
+    await clock.advanceAsync(16_000, 250); // 3 attempts x 5 s
+    expect(sink.lastStatus()).toMatchObject({ health: 'down' });
+    expect(sink.lastStatus()?.message).toContain('timeout after 5000 ms');
+    expect(chain.requests.length).toBeGreaterThanOrEqual(3);
     await adapter.stop();
   });
 

@@ -120,7 +120,9 @@ prices are derived with the venue's LP fee and a constant-product impact estimat
 override the estimate when fresh. `lite-api.jup.ag` and `quote-api.jup.ag/v6` are deprecated and must not be
 used. The public RPC (`api.mainnet-beta.solana.com`, also listed as `api.mainnet.solana.com`) allows 100
 requests / 10 s per IP and 40 per method, which fits one batched `getMultipleAccounts` per tick (the adapter
-limits itself to 5 req/s); prod points `SOLANA_RPC_URL` at its own node.
+limits itself to 5 req/s); prod points `SOLANA_RPC_URL` at its own node. Every RPC attempt is bounded at 5 s on
+the injected clock (the `@solana/kit` transport has no timeout of its own): a stalled response is aborted and
+retried instead of holding the tick.
 
 Ethereum DEX venues (pair ETH/USDC, WETH `0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2` 18 dp,
 USDC `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` 6 dp), all read-only `eth_call`s batched through Multicall3
