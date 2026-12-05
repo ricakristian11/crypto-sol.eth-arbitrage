@@ -7,6 +7,8 @@ export default tseslint.config(
   {
     ignores: [
       '**/node_modules/**',
+      // agent worktrees are full copies of the repo; linting them multiplies the work (and the heap)
+      '.claude/**',
       '**/dist/**',
       '**/coverage/**',
       '**/cdk.out/**',
