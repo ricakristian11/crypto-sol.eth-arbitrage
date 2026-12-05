@@ -201,7 +201,9 @@ input, and `VenueQuoteWireSchema` (API payloads, replay files) requires positive
 expectedNetUsd, realizedNetUsd, status: 'filled' | 'reverted' | 'failed', latencyMs,
 gate: { lrPredBps, patternIds }, ts, settledTs }`; ids are `<chain>-000001…`, deterministic per seed.
 - Metrics: trades, wins/losses, win rate, realised PnL, average net bps, max drawdown, equity curve
-  (mark-to-market and realised PnL), per-pair stats.
+  (mark-to-market and realised PnL), per-pair stats. They are running aggregates over every trade since the last
+  reset; the trade log itself keeps the most recent `maxTradeLog` trades (default 10 000), so memory and the cost
+  of a `paper_state` broadcast do not grow with uptime.
 - Defaults are tuned so the Solana paper win rate lands in the 50–65 % band across seeds (measured 0.51–0.57; see
   `docs/VALIDATION.md`). Because re-priced Solana dislocations still pay most of the time, that band is mostly a
   statement about the fill-failure parameter (base 0.25, +0.01 per bps of net spread, cap 0.55), which is anchored

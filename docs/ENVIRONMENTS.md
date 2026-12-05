@@ -90,7 +90,8 @@ Not exposed as variables (fixed in `FeedsConfigSchema`, `packages/feeds/src/regi
 | `SEED_QUOTE_USD`, `SEED_BASE_USD` | `5000`, `5000`                          | per-venue starting balances (USD-equivalent, resolved at the first observed mid)                                                                                |
 
 Fixed in `packages/core/src/paper/config.ts`: `rebalanceCostBps` 2, latency 600 ms (Solana) / 12 000 ms
-(Ethereum), fill-failure base/slope/cap 0.25/0.01/0.55 (Solana) and 0.40/0.015/0.80 (Ethereum).
+(Ethereum), fill-failure base/slope/cap 0.25/0.01/0.55 (Solana) and 0.40/0.015/0.80 (Ethereum), `maxTradeLog`
+10 000 (most recent trades kept in memory per chain; metrics cover every trade).
 
 ### LLM (dev / beta only)
 
