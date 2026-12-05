@@ -224,6 +224,27 @@ describe('end-to-end simulated session (simulator → opportunities → history 
   );
 
   it(
+    'runs at coarse ticks (5 s, 12 s, 60 s) without throwing, with a finite state and bounded opportunities',
+    () => {
+      // Used to throw `MoneyError: invalid bid/ask` once the simulator's Euler step went unstable.
+      for (const chain of ['solana', 'ethereum'] as const) {
+        for (const tickMs of [5_000, 12_000, 60_000]) {
+          const r = runSimulatedSession({ chain, seed: 42, ticks: 600, tickMs });
+          expect(r.lastTs).toBe(DEFAULT_SESSION_START_TS + 599 * tickMs);
+          expect(Number.isFinite(r.state.equityUsd)).toBe(true);
+          expect(Number.isFinite(r.state.metrics.totalNetUsd)).toBe(true);
+          expect(r.state.markMidUsd).toBeGreaterThan(0);
+          expectNonNegativeLedger(r.state);
+          // no phantom dislocation: nothing the simulator can produce nets more than ~2 tail events
+          for (const s of r.snapshots) expect(Math.abs(s.netBps)).toBeLessThan(200);
+          for (const t of r.trades) expect(Math.abs(t.expectedNetUsd)).toBeLessThan(20);
+        }
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
     'runs the rule-gated modes with an active pattern',
     () => {
       const rule: PatternRule = {
