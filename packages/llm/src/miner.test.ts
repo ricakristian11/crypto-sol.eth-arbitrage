@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeClient, output, pattern, reply } from './__fixtures__/anthropic.js';
 import { fixtureDigest } from './__fixtures__/digest.js';
 import {
+  BudgetExceededError,
   InvalidDigestError,
   MinerBusyError,
   MinerConfigError,
@@ -136,6 +137,42 @@ describe('createMiner', () => {
     expect(miner.remainingTodayUsd()).toBeCloseTo(1 - 0.00063, 12);
     expect(result.model).toBe('claude-haiku-5-5');
     expect(result.window.chain).toBe('solana');
+  });
+
+  it('resumes the daily spend from initialSpend and reports each metered run through onSpend', async () => {
+    const fake = fakeClient((params) =>
+      reply(params, {
+        output: output([pattern()]),
+        usage: { input_tokens: 10_000, output_tokens: 10_000 },
+      }),
+    );
+    const saved: llm.CostMeterState[] = [];
+    const deps = {
+      client: fake.client,
+      clock,
+      onSpend: (state: llm.CostMeterState) => saved.push(state),
+    };
+    // "before the restart": $4.90 of a $5 budget already spent the same UTC day
+    const resumed = createMiner(
+      { provider: 'anthropic', dailyBudgetUsd: 5 },
+      { ...deps, initialSpend: { day: '2026-10-31', spentUsd: 4.9, calls: 12 } },
+    );
+    expect(resumed.spentTodayUsd()).toBe(4.9);
+    expect(resumed.remainingTodayUsd()).toBeCloseTo(0.1, 10);
+    await expect(resumed.mine(digest)).rejects.toThrow(BudgetExceededError);
+    expect(fake.calls).toHaveLength(0);
+    expect(saved).toEqual([]);
+
+    // a state from yesterday is not carried over, and the run that follows is reported
+    const fresh = createMiner(
+      { provider: 'anthropic', dailyBudgetUsd: 5 },
+      { ...deps, initialSpend: { day: '2026-10-30', spentUsd: 4.9, calls: 12 } },
+    );
+    expect(fresh.spentTodayUsd()).toBe(0);
+    const result = await fresh.mine(digest);
+    // opus 5.5: 10000*4 + 10000*20 = 240000 micro-USD
+    expect(result.costUsd).toBeCloseTo(0.24, 10);
+    expect(saved).toEqual([{ day: '2026-10-31', spentUsd: result.costUsd, calls: 1 }]);
   });
 
   it('allows one run in flight at a time', async () => {

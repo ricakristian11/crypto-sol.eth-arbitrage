@@ -1,11 +1,33 @@
+import { z } from 'zod';
 import { BudgetExceededError } from './errors.js';
 import { CACHE_WRITE_MULTIPLIER, getModel, type ModelId, type ModelPricing } from './models.js';
 import type { TokenUsage } from './types.js';
+
+/**
+ * The meter's state for one UTC day, as a caller may persist it between process starts. Validate a
+ * stored copy with this schema before passing it back as `initial`.
+ */
+export const CostMeterStateSchema = z.strictObject({
+  /** UTC calendar day, `YYYY-MM-DD`. */
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  spentUsd: z.number().refine((v) => Number.isFinite(v) && v >= 0, {
+    error: 'must be a finite number >= 0',
+  }),
+  calls: z.int().min(0),
+});
+export type CostMeterState = z.infer<typeof CostMeterStateSchema>;
 
 export interface CostMeterOptions {
   dailyBudgetUsd: number;
   /** Milliseconds since the epoch; defaults to `Date.now`. Budgets reset at 00:00 UTC. */
   clock?: () => number;
+  /**
+   * A state saved by an earlier process. It is resumed only while its `day` is still the current UTC
+   * day; otherwise the meter starts from zero. Without it a restart would hand out the daily budget again.
+   */
+  initial?: CostMeterState;
+  /** Called after every recorded call with the state to persist. The meter does not catch its errors. */
+  onRecord?: (state: CostMeterState) => void;
 }
 
 export interface CostMeter {
@@ -22,6 +44,8 @@ export interface CostMeter {
   spentToday(): number;
   remainingToday(): number;
   callsToday(): number;
+  /** Today's state (`initial` of a later meter). */
+  snapshot(): CostMeterState;
   /**
    * Throws `BudgetExceededError` when today's spend has reached the budget, or when the projected cost
    * of the next call would exceed it (docs/SECURITY.md 3.7: checked before each request).
@@ -29,7 +53,10 @@ export interface CostMeter {
   ensureBudget(projectedUsd?: number): void;
 }
 
-const MS_PER_DAY = 86_400_000;
+/** The UTC calendar day of an epoch-ms timestamp, `YYYY-MM-DD`. */
+export function utcDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
 
 export function zeroUsage(): TokenUsage {
   return { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
@@ -72,17 +99,23 @@ export function createCostMeter(options: CostMeterOptions): CostMeter {
   if (!Number.isFinite(budget) || budget < 0)
     throw new RangeError('dailyBudgetUsd must be a finite number >= 0');
   const clock = options.clock ?? Date.now;
-  let day = Number.NaN;
-  let spent = 0;
-  let calls = 0;
+  const initial = options.initial;
+  // `roll()` below discards the resumed state as soon as its day is no longer the current one.
+  let day = initial?.day ?? '';
+  let spent = initial === undefined ? 0 : nonNegative(initial.spentUsd, 'initial.spentUsd');
+  let calls = initial === undefined ? 0 : nonNegative(initial.calls, 'initial.calls');
 
   const roll = (): void => {
-    const today = Math.floor(clock() / MS_PER_DAY);
+    const today = utcDay(clock());
     if (today !== day) {
       day = today;
       spent = 0;
       calls = 0;
     }
+  };
+  const snapshot = (): CostMeterState => {
+    roll();
+    return { day, spentUsd: spent, calls };
   };
   const resolve = (model: ModelPricing | ModelId): ModelPricing =>
     typeof model === 'string' ? getModel(model) : model;
@@ -90,6 +123,7 @@ export function createCostMeter(options: CostMeterOptions): CostMeter {
     roll();
     spent += costUsd;
     calls += 1;
+    options.onRecord?.({ day, spentUsd: spent, calls });
     return costUsd;
   };
 
@@ -110,6 +144,7 @@ export function createCostMeter(options: CostMeterOptions): CostMeter {
       roll();
       return calls;
     },
+    snapshot,
     ensureBudget: (projectedUsd = 0) => {
       roll();
       const projected = nonNegative(projectedUsd, 'projectedUsd');

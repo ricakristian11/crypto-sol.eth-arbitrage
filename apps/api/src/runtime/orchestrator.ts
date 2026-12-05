@@ -33,6 +33,7 @@ import { API_VERSION, ConfigError, type AppConfig, type LlmStatusWire } from '..
 import { HttpError } from '../errors.js';
 import { ChainRuntime, type TickResult } from './chainRuntime.js';
 import { createHistoryRetention, type HistoryRetention } from './historyRetention.js';
+import { createLlmSpendStore, llmSpendFile } from './llmSpendStore.js';
 import { PatternRegistry, patternToWire } from './patternRegistry.js';
 import type { MineResponse } from './mineResponse.js';
 
@@ -414,6 +415,8 @@ export class Orchestrator {
       ]);
     }
     this.llm = llm;
+    const spendFile = llmSpendFile(this.config.patternsFile, this.config.dataDir);
+    const spendStore = spendFile === null ? null : createLlmSpendStore(spendFile, this.logger);
     this.miner = llm.createMiner(
       {
         provider: cfg.provider,
@@ -422,7 +425,13 @@ export class Orchestrator {
         dailyBudgetUsd: cfg.dailyBudgetUsd,
         apiKey: cfg.apiKey ?? undefined,
       },
-      { logger: this.logger, clock: () => this.clock.now() },
+      {
+        logger: this.logger,
+        clock: () => this.clock.now(),
+        // Today's spend survives a restart: without this every boot handed out the daily budget again.
+        initialSpend: spendStore?.load(),
+        onSpend: spendStore === null ? undefined : (state) => spendStore.save(state),
+      },
     );
     this.selectedModel = cfg.model;
     this.logger.info(
