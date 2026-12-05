@@ -468,6 +468,60 @@ describe('FeedManager fallback (dev/beta only)', () => {
     await manager.stop();
   });
 
+  it('keeps a block-cadence venue substituted for the whole block (no 6 s flapping)', async () => {
+    const clock = createFakeClock();
+    const dex = new BlockAdapter('ethereum-dex', 'ethereum', ['uniswap-v3-500']);
+    const manager = new FeedManager('ethereum', {
+      env: 'beta',
+      mode: 'live',
+      fallback: 'simulated',
+      adapters: () => [dex],
+      simSeed: 7,
+      clock,
+      random: () => 0,
+    });
+    const statuses: FeedStatus[] = [];
+    manager.on('status', (s) => statuses.push(s));
+    await manager.start();
+    await clock.advanceAsync(11_000, 1_000); // grace period over, simulator running
+    const missing: number[] = [];
+    for (let t = 0; t < 40; t += 1) {
+      const snap = manager.snapshot();
+      const quote = snap.quotes.find((q) => q.venue === 'uniswap-v3-500');
+      if (quote?.source !== 'simulated' || snap.dataSource !== 'simulated') missing.push(t);
+      await clock.advanceAsync(1_000, 1_000);
+    }
+    expect(missing).toEqual([]);
+    // One transition to live/simulated, then no status churn for three blocks.
+    expect(statuses.filter((s) => s.id === 'uniswap-v3-500').map((s) => s.health)).toEqual([
+      'live',
+    ]);
+    await manager.stop();
+  });
+
+  it('emits a quotes event for every update of a substituted venue', async () => {
+    const clock = createFakeClock();
+    const binance = new FakeAdapter('binance', 'solana', ['binance']);
+    const manager = new FeedManager('solana', {
+      env: 'beta',
+      mode: 'live',
+      fallback: 'simulated',
+      adapters: () => [binance],
+      simSeed: 42,
+      clock,
+      random: () => 0,
+    });
+    const updates: VenueQuote[] = [];
+    manager.on('quotes', (event) => updates.push(event.updated));
+    await manager.start();
+    await clock.advanceAsync(30_000, 1_000);
+    // Substituted from t = 10 s on: one simulated Binance update per 1 s simulator tick.
+    expect(updates.length).toBeGreaterThanOrEqual(19);
+    expect(updates.every((q) => q.venue === 'binance' && q.source === 'simulated')).toBe(true);
+    expect(new Set(updates.map((q) => q.ts)).size).toBeGreaterThanOrEqual(19);
+    await manager.stop();
+  });
+
   it('never substitutes in prod: a down feed is reported as down', async () => {
     const { clock, binance, sim, manager } = rig({ env: 'prod', fallback: 'none' });
     await manager.start();
