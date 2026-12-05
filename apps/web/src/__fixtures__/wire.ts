@@ -6,6 +6,7 @@ import type { Chain } from '@arb/core';
 import type {
   FeedStatusWire,
   HealthWire,
+  MineResponseWire,
   ModelsWire,
   OpportunityViewWire,
   PaperStateWire,
@@ -18,6 +19,7 @@ import type {
 import {
   FeedStatusWireSchema,
   HealthWireSchema,
+  MineResponseWireSchema,
   ModelsWireSchema,
   OpportunityViewWireSchema,
   PaperStateWireSchema,
@@ -366,6 +368,38 @@ export function health(overrides: Partial<HealthWire> = {}): HealthWire {
       ethereum: { source: 'simulated', feeds: [] },
     },
     llm: config().llm,
+    ...overrides,
+  });
+}
+
+/** POST /api/patterns/mine response, as the orchestrator builds it (ARCHITECTURE §6). */
+export function mineResponse(overrides: Partial<MineResponseWire> = {}): MineResponseWire {
+  return MineResponseWireSchema.parse({
+    runId: 'run-0001',
+    chain: 'solana',
+    provider: 'mock',
+    model: 'claude-opus-5-5',
+    requestedModel: 'claude-opus-5-5',
+    effort: 'medium',
+    ts: T0,
+    patterns: [CANDIDATE_PATTERN],
+    rejected: [{ index: 1, reason: 'unknown feature' }],
+    dropped: 0,
+    refused: null,
+    refusal: null,
+    usage: {
+      inputTokens: 1200,
+      outputTokens: 300,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      costUsd: 0.0123,
+    },
+    costUsd: 0.0123,
+    spentTodayUsd: 0.0123,
+    remainingTodayUsd: 4.9877,
+    trialsEvaluated: 17,
+    notes: '',
+    servedByFallback: false,
     ...overrides,
   });
 }

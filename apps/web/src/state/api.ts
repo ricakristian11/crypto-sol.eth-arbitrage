@@ -7,6 +7,7 @@ import type { Chain } from '@arb/core';
 import type {
   ChainWire,
   HealthWire,
+  MineResponseWire,
   ModelsWire,
   OpportunityViewWire,
   PaperSettingsPatchWire,
@@ -20,6 +21,7 @@ import type {
 import {
   ChainWireSchema,
   HealthWireSchema,
+  MineResponseWireSchema,
   ModelsWireSchema,
   OpportunityViewWireSchema,
   PaperStateWireSchema,
@@ -29,7 +31,6 @@ import {
   PublicConfigWireSchema,
   SignalsWireSchema,
 } from '@arb/core/wire';
-import type { MineUsage } from './store.js';
 
 export interface ApiError {
   status: number | null;
@@ -236,109 +237,12 @@ export const putSelectedModel = (model: string): Promise<ApiResult<unknown>> =>
 // ---- POST /api/patterns/mine ----
 
 /**
- * The mine response has no wire schema in `@arb/core/wire` (only the stored patterns do), so it is
- * read defensively: the pattern list is validated with `PatternWireSchema`, the rest (refusal,
- * trials evaluated, usage/cost) is picked from the common field spellings when present.
+ * Validated with `MineResponseWireSchema` like every other endpoint: a response that drifts from
+ * the contract (a renamed field, a pattern that fails `PatternWireSchema`) comes back as an
+ * "Unexpected response" error and is shown as a failed run, never as an empty successful one.
  */
-export interface MineResult {
-  patterns: PatternWire[];
-  refusal: string | null;
-  trialsEvaluated: number | null;
-  usage: MineUsage | null;
-  model: string | null;
-}
-
-function pickNumber(rec: Record<string, unknown>, keys: readonly string[]): number | null {
-  for (const k of keys) {
-    const v = rec[k];
-    if (typeof v === 'number' && Number.isFinite(v)) return v;
-  }
-  return null;
-}
-
-function pickString(rec: Record<string, unknown>, keys: readonly string[]): string | null {
-  for (const k of keys) {
-    const v = rec[k];
-    if (typeof v === 'string' && v !== '') return v;
-  }
-  return null;
-}
-
-const DEFAULT_REFUSAL = 'The model declined to propose rules for this digest.';
-
-function refusalFrom(rec: Record<string, unknown>): string | null {
-  const r = rec.refusal;
-  if (typeof r === 'string' && r !== '') return r;
-  if (r === true) return DEFAULT_REFUSAL;
-  if (isRecord(r)) return pickString(r, ['message', 'reason', 'text']) ?? DEFAULT_REFUSAL;
-  if (rec.refused === true) return pickString(rec, ['reason', 'message']) ?? DEFAULT_REFUSAL;
-  const stop = rec.stopReason ?? rec.stop_reason;
-  if (stop === 'refusal') return DEFAULT_REFUSAL;
-  return null;
-}
-
-function usageFrom(rec: Record<string, unknown>): MineUsage | null {
-  const u = rec.usage;
-  const cost = rec.cost;
-  const usageRec = isRecord(u) ? u : null;
-  const costRec = isRecord(cost) ? cost : null;
-  const inputTokens = usageRec ? pickNumber(usageRec, ['inputTokens', 'input_tokens']) : null;
-  const outputTokens = usageRec ? pickNumber(usageRec, ['outputTokens', 'output_tokens']) : null;
-  const costUsd =
-    (usageRec ? pickNumber(usageRec, ['costUsd', 'cost_usd', 'usd']) : null) ??
-    (costRec ? pickNumber(costRec, ['usd', 'costUsd', 'total', 'totalUsd']) : null) ??
-    pickNumber(rec, ['costUsd', 'cost_usd']) ??
-    (typeof cost === 'number' && Number.isFinite(cost) ? cost : null);
-  if (inputTokens === null && outputTokens === null && costUsd === null) return null;
-  return { inputTokens, outputTokens, costUsd };
-}
-
-export function parseMineResult(json: unknown): MineResult {
-  const empty: MineResult = {
-    patterns: [],
-    refusal: null,
-    trialsEvaluated: null,
-    usage: null,
-    model: null,
-  };
-  if (Array.isArray(json)) {
-    const parsed = PatternsSchema.safeParse(json);
-    return parsed.success ? { ...empty, patterns: parsed.data } : empty;
-  }
-  if (!isRecord(json)) return empty;
-  let patterns: PatternWire[] = [];
-  for (const key of ['patterns', 'rules', 'candidates']) {
-    const list = json[key];
-    if (Array.isArray(list)) {
-      const parsed = PatternsSchema.safeParse(list);
-      if (parsed.success) {
-        patterns = parsed.data;
-        break;
-      }
-      // Keep the valid entries of a partially valid list rather than dropping everything.
-      patterns = list.flatMap((item) => {
-        const one = PatternWireSchema.safeParse(item);
-        return one.success ? [one.data] : [];
-      });
-      break;
-    }
-  }
-  const source = isRecord(json.source) ? json.source : null;
-  return {
-    patterns,
-    refusal: refusalFrom(json),
-    trialsEvaluated: pickNumber(json, ['trialsEvaluated', 'trials_evaluated', 'trials']),
-    usage: usageFrom(json),
-    model: pickString(json, ['model']) ?? (source ? pickString(source, ['model']) : null),
-  };
-}
-
-const mineParser: Parser<MineResult> = {
-  safeParse: (input) => ({ success: true, data: parseMineResult(input) }),
-};
-
-export const postMine = (chain: Chain, model?: string): Promise<ApiResult<MineResult>> =>
-  request(withChain('/api/patterns/mine', chain), mineParser, {
+export const postMine = (chain: Chain, model?: string): Promise<ApiResult<MineResponseWire>> =>
+  request(withChain('/api/patterns/mine', chain), MineResponseWireSchema, {
     method: 'POST',
     body: model === undefined ? {} : { model },
   });

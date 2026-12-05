@@ -218,6 +218,9 @@ export async function resetPaper(store: Store, chain: Chain): Promise<void> {
   });
 }
 
+/** Shown when a run was refused but the API sent no refusal text (it always should). */
+const REFUSED_WITHOUT_TEXT = 'The model declined to propose rules for this digest.';
+
 export async function mine(store: Store, chain: Chain, model?: string): Promise<void> {
   await withPending(store, 'mining', async () => {
     const result = await api.postMine(chain, model);
@@ -247,10 +250,15 @@ export async function mine(store: Store, chain: Chain, model?: string): Promise<
       type: 'mine_result',
       run: {
         ts,
-        model: r.model ?? model ?? null,
-        refusal: r.refusal,
+        // The model that answered (a fallback may have served the run), not the one requested.
+        model: r.model,
+        refusal: r.refusal ?? (r.refused === null ? null : REFUSED_WITHOUT_TEXT),
         trialsEvaluated: r.trialsEvaluated,
-        usage: r.usage,
+        usage: {
+          inputTokens: r.usage.inputTokens,
+          outputTokens: r.usage.outputTokens,
+          costUsd: r.costUsd,
+        },
         patternCount: r.patterns.length,
         error: null,
       },
