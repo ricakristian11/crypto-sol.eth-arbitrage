@@ -510,8 +510,8 @@ export function publicConfig(
 
 /** What the boot log prints: no secret values, only whether a key is present (SECURITY §3.9). */
 export function bootSummary(config: AppConfig): Record<string, string | number | boolean> {
+  // No `env` here: the logger adds it to every line, and a second copy is a duplicate JSON key.
   return {
-    env: config.env,
     port: config.port,
     host: config.host,
     feeds: config.feeds.mode,

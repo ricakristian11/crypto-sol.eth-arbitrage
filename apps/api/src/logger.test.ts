@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { REDACT_CENSOR, createLogger } from './logger.js';
+import { bootSummary, loadConfig } from './config.js';
+import { REDACT_CENSOR, createLogger, prettyTransportAvailable } from './logger.js';
 
 function capture(): { lines: () => string[]; write: (chunk: string) => void } {
   const chunks: string[] = [];
@@ -70,5 +71,29 @@ describe('createLogger', () => {
     logger.warn({}, 'shown');
     expect(out.lines()).toHaveLength(1);
     expect(out.lines()[0]).toContain('shown');
+  });
+  it('falls back to JSON lines in dev when pino-pretty is not installed (the production image)', () => {
+    const missing = (id: string): string => {
+      throw new Error(`Cannot find module '${id}'`);
+    };
+    expect(prettyTransportAvailable(missing)).toBe(false);
+    // Installed in the workspace as a devDependency, so `pnpm dev` keeps the pretty output.
+    expect(prettyTransportAvailable()).toBe(true);
+    // Before the fallback this threw `unable to determine transport target for "pino-pretty"`.
+    const logger = createLogger({ env: 'dev', logLevel: 'silent' }, { resolveTransport: missing });
+    expect(() => {
+      logger.info({}, 'boot');
+    }).not.toThrow();
+    expect(logger.level).toBe('silent');
+  });
+  it('writes the boot summary as valid JSON with a single env key', () => {
+    const out = capture();
+    const config = loadConfig({ APP_ENV: 'dev' }, { cwd: '/srv/app' });
+    const logger = createLogger(config, { destination: out });
+    logger.info(bootSummary(config), 'api starting');
+    const line = out.lines()[0] ?? '';
+    expect(line.match(/"env":/g)).toHaveLength(1);
+    expect((JSON.parse(line) as { env: string; feeds: string }).env).toBe('dev');
+    expect((JSON.parse(line) as { env: string; feeds: string }).feeds).toBe('simulated');
   });
 });
