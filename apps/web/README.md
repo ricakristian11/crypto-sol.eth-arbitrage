@@ -21,6 +21,10 @@ A `quotes` payload is the complete venue set of its chain: a venue it omits (the
 (`down` / `stale` / `live`) instead of the source chip; a venue that still quotes shows `venue-health` next to
 its source chip whenever its feed is not `live`.
 
+The two-step reset keeps keyboard focus inside the control: opening the prompt (`reset-confirm`, a
+`role="group"` named "Confirm ledger reset") focuses `reset-confirm-no`, and closing it either way returns focus
+to `reset-button`, which is `aria-disabled` rather than `disabled` while the reset request runs.
+
 `simulated-notice` appears at the top of the page when the data source is SIMULATED; `error-banner` lists API
 errors (dismissable). Dark mode follows `prefers-color-scheme`; all colours are CSS tokens in `src/styles.css`.
 

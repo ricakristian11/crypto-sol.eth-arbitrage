@@ -142,6 +142,54 @@ describe('PaperPanel', () => {
     ]);
   });
 
+  it('keeps keyboard focus inside the reset control at every step', async () => {
+    let finishReset: (value: unknown) => void = () => undefined;
+    stubFetch({
+      '/api/paper/reset': () =>
+        new Promise((resolve) => {
+          finishReset = resolve;
+        }),
+      '/api/prices': [],
+      '/api/opportunities': [],
+      '/api/paper/state': PAPER_STATE,
+      '/api/paper/trades': [],
+      '/api/signals': SIGNALS,
+      '/api/patterns': [],
+    });
+    const store = fixtureStore();
+    renderWithStore(<PaperPanel />, store);
+    const resetButton = (): HTMLElement => screen.getByTestId('reset-button');
+
+    // Step 1: opening the prompt moves focus to Cancel, the safe default, and names the group.
+    resetButton().focus();
+    fireEvent.click(resetButton());
+    expect(screen.getByRole('group', { name: 'Confirm ledger reset' })).toBe(
+      screen.getByTestId('reset-confirm'),
+    );
+    expect(document.activeElement).toBe(screen.getByTestId('reset-confirm-no'));
+
+    // Step 2a: Cancel hands focus back to the button that opened the prompt.
+    fireEvent.click(screen.getByTestId('reset-confirm-no'));
+    expect(document.activeElement).toBe(resetButton());
+
+    // Step 2b: confirming does too, even while the reset request is still running.
+    fireEvent.click(resetButton());
+    fireEvent.click(screen.getByTestId('reset-confirm-yes'));
+    expect(store.getState().pending.reset).toBe(true);
+    expect(document.activeElement).toBe(resetButton());
+    expect(resetButton()).toHaveAttribute('aria-disabled', 'true');
+    // Busy, not removed from the tab order; a second activation does nothing.
+    fireEvent.click(resetButton());
+    expect(screen.queryByTestId('reset-confirm')).toBeNull();
+
+    finishReset({});
+    await waitFor(() => {
+      expect(store.getState().pending.reset).toBe(false);
+    });
+    expect(document.activeElement).toBe(resetButton());
+    expect(resetButton()).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('resets only after confirmation', async () => {
     const { calls } = stubFetch({
       '/api/paper/reset': {},

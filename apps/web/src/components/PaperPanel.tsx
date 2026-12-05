@@ -3,7 +3,7 @@
  * chips, and the settings form (notional, min net bps, auto-trade) with a two-step reset.
  */
 import type { FormEvent } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CartesianGrid,
   Line,
@@ -344,6 +344,18 @@ export function SettingsForm({ chain, settings }: SettingsFormProps) {
     setConfirmReset(false);
   }, [chain]);
 
+  // The reset button and the confirm prompt replace each other, which unmounts whichever one has
+  // focus and would drop it to <body>. Move it instead: to Cancel (the safe default) when the
+  // prompt opens, back to the reset button when it closes.
+  const resetRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
+  useEffect(() => {
+    if (confirmReset) cancelRef.current?.focus();
+    else if (wasConfirming.current) resetRef.current?.focus();
+    wasConfirming.current = confirmReset;
+  }, [confirmReset]);
+
   const submit = (e: FormEvent): void => {
     e.preventDefault();
     // `Number('')` is 0, and a number input reports '' for anything it cannot parse: a blank field
@@ -425,7 +437,12 @@ export function SettingsForm({ chain, settings }: SettingsFormProps) {
           Save settings
         </button>
         {confirmReset ? (
-          <span className="inline-flex flex-wrap items-center gap-2" data-testid="reset-confirm">
+          <span
+            className="inline-flex flex-wrap items-center gap-2"
+            role="group"
+            aria-label="Confirm ledger reset"
+            data-testid="reset-confirm"
+          >
             <span className="text-xs text-ink-2">Reset the {chainLabel(chain)} paper ledger?</span>
             <button
               type="button"
@@ -440,6 +457,7 @@ export function SettingsForm({ chain, settings }: SettingsFormProps) {
               Yes, reset
             </button>
             <button
+              ref={cancelRef}
               type="button"
               className="btn"
               data-testid="reset-confirm-no"
@@ -451,13 +469,16 @@ export function SettingsForm({ chain, settings }: SettingsFormProps) {
             </button>
           </span>
         ) : (
+          // `aria-disabled`, not `disabled`, while the reset runs: a disabled button cannot hold
+          // focus, and focus returns here the moment the prompt closes.
           <button
+            ref={resetRef}
             type="button"
             className="btn"
-            disabled={resetting}
+            aria-disabled={resetting}
             data-testid="reset-button"
             onClick={() => {
-              setConfirmReset(true);
+              if (!resetting) setConfirmReset(true);
             }}
           >
             {resetting ? <Spinner /> : null}
