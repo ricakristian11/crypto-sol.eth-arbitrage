@@ -336,8 +336,11 @@ this package never reads `process.env`) into adapters per chain and mode. Adapte
   from the snapshot so nothing can be priced against a frozen leg; the status keeps `lastTs`), and applies the
   fallback policy: with `FEEDS_FALLBACK=simulated` (dev/beta) a venue that is `down` and has been unhealthy for
   ≥ 10 s is substituted by the simulated adapter's quote for that venue (reported as `health: 'live', source:
-'simulated', message: 'simulated fallback'`); the simulator is stopped again once no venue needs it, so a later
-  outage waits the full grace period; prod never substitutes data (the constructor rejects any fallback) and a
+'simulated', message: 'simulated fallback'`). While at least one venue of the chain still has a live quote the
+  substitute is anchored to it: every price is rescaled by median live mid / median of the simulator's venue mids,
+  so the venue keeps its simulated basis but sits at the live price level and a mixed snapshot shows no phantom
+  spread (with no live venue the simulator's own prices are used). The simulator is stopped again once no venue
+  needs it, so a later outage waits the full grace period; prod never substitutes data (the constructor rejects any fallback) and a
   down feed is shown as down. Aggregate `dataSource` per chain is `live | simulated | mixed | down | replay` over
   the venues that are currently live.
 

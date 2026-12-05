@@ -26,6 +26,7 @@ import {
   type TimerHandle,
 } from './types.js';
 import { createEmitter, type TypedEmitter } from './util/emitter.js';
+import { medianNumber } from './util/numbers.js';
 import { fullJitterDelayMs } from './util/retry.js';
 
 /**
@@ -87,6 +88,25 @@ export const DEFAULT_CHECK_INTERVAL_MS = 1_000;
 export const DEFAULT_FALLBACK_AFTER_MS = 10_000;
 const RESTART_BASE_MS = 1_000;
 const RESTART_CAP_MS = 30_000;
+
+/**
+ * A simulated quote moved to another price level: every price (and the network fee, which is a
+ * native-token amount valued at that price) is multiplied by `scale`; bps figures, `ts` and the
+ * `simulated` badge are untouched.
+ */
+function rescaleQuote(quote: VenueQuote, scale: number): VenueQuote {
+  if (scale === 1) return quote;
+  const scaled: VenueQuote = {
+    ...quote,
+    buyPrice: quote.buyPrice * scale,
+    sellPrice: quote.sellPrice * scale,
+    mid: quote.mid * scale,
+    fee: { ...quote.fee, networkFeeUsd: quote.fee.networkFeeUsd * scale },
+  };
+  if (quote.bid !== undefined) scaled.bid = quote.bid * scale;
+  if (quote.ask !== undefined) scaled.ask = quote.ask * scale;
+  return scaled;
+}
 
 interface VenueState {
   venue: string;
@@ -543,14 +563,47 @@ export class FeedManager {
   }
 
   /**
+   * Factor that moves the fallback simulator's price level onto the live market: the median mid of
+   * the venues that still have a current non-simulated quote over the simulator's own reference
+   * (the median of its venue mids). The simulator starts at a fixed profile price and random-walks
+   * from there, so without this a substituted leg sits far from the live legs of the same snapshot
+   * and every scan reports a phantom spread. 1 when no venue of the chain is live: an
+   * all-simulated book is consistent with itself and is used as it is.
+   */
+  private fallbackScale(now: number): number {
+    const live: number[] = [];
+    const simulated: number[] = [];
+    for (const state of this.venues.values()) {
+      if (state.simulated !== null) simulated.push(state.simulated.mid);
+      if (
+        state.quote !== null &&
+        state.quote.source !== 'simulated' &&
+        this.healthFor(state, now) !== 'down'
+      ) {
+        live.push(state.quote.mid);
+      }
+    }
+    const liveMid = medianNumber(live);
+    const simulatedMid = medianNumber(simulated);
+    if (liveMid === null || simulatedMid === null) return 1;
+    const scale = liveMid / simulatedMid;
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  }
+
+  /**
    * The live quote while the venue is not down, the simulated substitute when allowed, otherwise
    * nothing: a venue without a current price has no quote to trade on, so a frozen leg can never be
-   * priced against itself (its status still carries `lastTs` and `health: 'down'`).
+   * priced against itself (its status still carries `lastTs` and `health: 'down'`). The substitute
+   * keeps the venue's simulated basis relative to the simulator's reference but is anchored to the
+   * live market while any venue of the chain is live (`fallbackScale`).
    */
   private effectiveQuote(state: VenueState): VenueQuote | null {
-    const health = this.healthFor(state, this.clock.now());
+    const now = this.clock.now();
+    const health = this.healthFor(state, now);
     if (health !== 'down') return state.quote;
-    if (this.substitutionAllowed(state)) return state.simulated;
+    if (state.simulated !== null && this.substitutionAllowed(state)) {
+      return rescaleQuote(state.simulated, this.fallbackScale(now));
+    }
     return null;
   }
 
