@@ -352,8 +352,15 @@ export class ChainRuntime {
     return settings;
   }
 
+  /**
+   * Clears the ledger and, when a reference mid has already been observed, re-seeds the balances at
+   * it straight away. Without that the response (and the `paper_state` broadcast) would show zero
+   * balances and $0.00 equity until the next tick observes a mid.
+   */
   resetPaper(): PaperState {
+    const mid = this.engine.state().markMidUsd;
     this.engine.reset();
+    if (mid !== null) this.engine.observeMid(mid, this.lastTs);
     this.logger.warn({ chain: this.chain }, 'paper ledger reset');
     const state = this.engine.state();
     this.emitter.emit('paper_state', state);

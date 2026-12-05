@@ -4,7 +4,13 @@ import { RateLimiter } from '../../util/rateLimiter.js';
 import { createFakeClock } from '../../testing/fakeClock.js';
 import { createFakeFetch, jsonResponse, type FakeFetch } from '../../testing/fakeFetch.js';
 import { createRecordingSink } from '../../testing/fakeSink.js';
-import { JUPITER_DEX_LABELS, JupiterAdapter, jupiterQuoteV1Url } from './jupiter.js';
+import { noopLogger } from '../../types.js';
+import {
+  JUPITER_DEX_LABELS,
+  JUPITER_DEX_PROGRAM_IDS,
+  JupiterAdapter,
+  jupiterQuoteV1Url,
+} from './jupiter.js';
 import { SolanaDexShared } from './shared.js';
 
 const MID = 150;
@@ -27,13 +33,19 @@ function routePlan(label: string): object[] {
   ];
 }
 
-/** Bodies in the documented v1 `quote` and v2 `order` shapes with synthetic amounts (host blocked here). */
+/**
+ * Bodies in the v1 `quote` and v2 `order` shapes with synthetic amounts. The label map carries the
+ * entries api.jup.ag served on 2026-12-05 for the three programs, plus two neighbours that must not
+ * be picked up by name ('Orca V2', 'Raydium CLMM').
+ */
 function jupiterRoutes(fake: FakeFetch, labelOverride: Partial<Record<string, string>> = {}): void {
   fake.route('api.jup.ag/swap/v1/program-id-to-label', () =>
     jsonResponse({
       '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8': 'Raydium',
-      whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: 'Orca Whirlpool',
+      whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: 'Whirlpool',
       LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: 'Meteora DLMM',
+      '9W959DqEETiGZocYWCQPaJ6sBmUzgfxXfqGeTEdp3aQP': 'Orca V2',
+      CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: 'Raydium CLMM',
     }),
   );
   const quote = (url: URL, label?: string): Response => {
@@ -76,7 +88,7 @@ function jupiterRoutes(fake: FakeFetch, labelOverride: Partial<Record<string, st
 describe('JupiterAdapter', () => {
   it('builds the documented quote URL', () => {
     const url = new URL(
-      jupiterQuoteV1Url('https://api.jup.ag', 'in', 'out', 123n, 50, 'Orca Whirlpool'),
+      jupiterQuoteV1Url('https://api.jup.ag', 'in', 'out', 123n, 50, 'Meteora DLMM'),
     );
     expect(url.pathname).toBe('/swap/v1/quote');
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -85,7 +97,7 @@ describe('JupiterAdapter', () => {
       amount: '123',
       slippageBps: '50',
       onlyDirectRoutes: 'true',
-      dexes: 'Orca Whirlpool',
+      dexes: 'Meteora DLMM',
     });
   });
 
@@ -167,7 +179,7 @@ describe('JupiterAdapter', () => {
   it('drops a per-DEX quote that Jupiter routed through another DEX and survives HTTP errors', async () => {
     const clock = createFakeClock();
     const fake = createFakeFetch();
-    jupiterRoutes(fake, { 'Orca Whirlpool': 'Raydium' });
+    jupiterRoutes(fake, { [JUPITER_DEX_LABELS.orca]: 'Raydium' });
     fake.route('api.jup.ag/swap/v1/program-id-to-label', () =>
       jsonResponse({ error: 'rate limited' }, 429),
     );
@@ -190,5 +202,70 @@ describe('JupiterAdapter', () => {
     expect(sink.quotes).toHaveLength(1);
     expect(sink.latest('jupiter')?.fee.networkFeeUsd).toBe(0); // no fee state yet → reported as 0 and logged
     await adapter.stop();
+  });
+  it('uses the labels Jupiter serves for the venue programs (the Whirlpool program is "Whirlpool")', () => {
+    // Regression: 'Orca Whirlpool' is not a Jupiter label; `dexes=Orca Whirlpool` answers 400.
+    expect(JUPITER_DEX_LABELS).toEqual({
+      raydium: 'Raydium',
+      orca: 'Whirlpool',
+      meteora: 'Meteora DLMM',
+    });
+    expect(JUPITER_DEX_PROGRAM_IDS.orca).toBe('whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc');
+  });
+
+  it('follows a label rename through the program-id map and keeps the built-in label for an unlisted program', async () => {
+    const clock = createFakeClock();
+    const fake = createFakeFetch();
+    jupiterRoutes(fake);
+    fake.route('api.jup.ag/swap/v1/program-id-to-label', () =>
+      jsonResponse({
+        [JUPITER_DEX_PROGRAM_IDS.raydium]: 'Raydium AMM',
+        [JUPITER_DEX_PROGRAM_IDS.orca]: 'Whirlpool',
+        // the Meteora DLMM program is missing from the map
+        '9W959DqEETiGZocYWCQPaJ6sBmUzgfxXfqGeTEdp3aQP': 'Orca V2',
+      }),
+    );
+    const warnings: unknown[] = [];
+    const adapter = new JupiterAdapter({
+      notionalUsd: 1_000,
+      shared: new SolanaDexShared(),
+      pollMs: 4_000,
+      fetch: fake.fetch,
+      clock,
+      limiter: new RateLimiter(1_000, 100, clock),
+      logger: {
+        ...noopLogger,
+        warn: (obj) => {
+          warnings.push(obj);
+        },
+      },
+    });
+    await adapter.start(createRecordingSink());
+    await clock.advanceAsync(200, 10);
+    await adapter.stop();
+    expect(adapter.labelFor('raydium')).toBe('Raydium AMM');
+    expect(adapter.labelFor('orca')).toBe('Whirlpool');
+    expect(adapter.labelFor('meteora')).toBe('Meteora DLMM');
+    const dexes = fake.calls
+      .filter((c) => c.url.pathname === '/swap/v1/quote')
+      .map((c) => c.url.searchParams.get('dexes'));
+    expect(new Set(dexes)).toEqual(new Set(['Raydium AMM', 'Whirlpool', 'Meteora DLMM']));
+    expect(warnings.filter((w) => typeof w === 'object' && w !== null && 'programId' in w)).toEqual(
+      [expect.objectContaining({ venue: 'meteora', programId: JUPITER_DEX_PROGRAM_IDS.meteora })],
+    );
+  });
+  it('declares health thresholds on its own request cycle (keyless 16 s, keyed 8 s, never below pollMs)', () => {
+    const make = (extra: { apiKey?: string; pollMs?: number }): JupiterAdapter =>
+      new JupiterAdapter({ notionalUsd: 1_000, shared: new SolanaDexShared(), ...extra });
+    // 2 aggregator + 6 per-DEX requests per cycle: 8 / 0.5 req/s keyless, 8 / 1 req/s with a key.
+    expect(make({}).healthThresholds()).toEqual({ staleAfterMs: 32_000, downAfterMs: 64_000 });
+    expect(make({ apiKey: 'k' }).healthThresholds()).toEqual({
+      staleAfterMs: 16_000,
+      downAfterMs: 32_000,
+    });
+    expect(make({ apiKey: 'k', pollMs: 30_000 }).healthThresholds()).toEqual({
+      staleAfterMs: 60_000,
+      downAfterMs: 120_000,
+    });
   });
 });

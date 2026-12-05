@@ -27,6 +27,7 @@ import {
   type Clock,
   type FeedAdapter,
   type FeedSink,
+  type HealthThresholds,
   type Logger,
   type RandomFn,
 } from '../../types.js';
@@ -51,11 +52,26 @@ export const DEFAULT_JUPITER_SLIPPAGE_BPS = 50;
 export const JUPITER_KEYLESS_RATE_PER_SEC = 0.5;
 export const JUPITER_KEYED_RATE_PER_SEC = 1;
 export const DEFAULT_JUPITER_MID_MAX_AGE_MS = 30_000;
+/** Health is judged on the adapter's own cycle: `stale` after this many missed cycles, then `down`. */
+export const JUPITER_STALE_CYCLES = 2;
+export const JUPITER_DOWN_CYCLES = 4;
 export const DEFAULT_JUPITER_TIMEOUT_MS = 8_000;
 
+/** Program of each on-chain venue; `GET /swap/v1/program-id-to-label` maps it to its `dexes=` label. */
+export const JUPITER_DEX_PROGRAM_IDS: Readonly<Record<SolanaOnchainVenue, string>> = {
+  raydium: '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8',
+  orca: 'whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc',
+  meteora: 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo',
+};
+
+/**
+ * Labels as Jupiter served them on 2026-12-05 (the Whirlpool program is `Whirlpool`, not
+ * `Orca Whirlpool`: an unknown label answers 400 `NO_ROUTES_FOUND`). They are only the fallback:
+ * at boot the adapter takes each label from the program-id map, so a rename upstream is followed.
+ */
 export const JUPITER_DEX_LABELS: Readonly<Record<SolanaOnchainVenue, string>> = {
   raydium: 'Raydium',
-  orca: 'Orca Whirlpool',
+  orca: 'Whirlpool',
   meteora: 'Meteora DLMM',
 };
 
@@ -171,6 +187,7 @@ export class JupiterAdapter implements FeedAdapter {
   private readonly limiter: RateLimiter;
   private readonly baseUrl: string;
   private readonly pollMs: number;
+  private readonly cycleMs: number;
   private readonly slippageBps: number;
   private readonly headers: Record<string, string>;
   private sink: FeedSink | null = null;
@@ -180,6 +197,7 @@ export class JupiterAdapter implements FeedAdapter {
   private health: FeedHealth = 'down';
   private lastTs: number | null = null;
   private warnedNoFee = false;
+  private labels: Record<SolanaOnchainVenue, string> = { ...JUPITER_DEX_LABELS };
 
   constructor(private readonly options: JupiterAdapterOptions) {
     if (!Number.isFinite(options.notionalUsd) || options.notionalUsd <= 0) {
@@ -194,8 +212,23 @@ export class JupiterAdapter implements FeedAdapter {
       options.apiKey === undefined ? JUPITER_KEYLESS_RATE_PER_SEC : JUPITER_KEYED_RATE_PER_SEC;
     this.limiter = options.limiter ?? new RateLimiter(rate, 1, this.clock);
     this.pollMs = options.pollMs ?? DEFAULT_JUPITER_POLL_MS;
+    // One cycle = 2 aggregator requests + 2 per DEX venue, paced by the request budget: keyless
+    // that is 8 requests at 0.5 req/s = 16 s, far above the manager's 5 s default, so without its
+    // own thresholds a healthy keyless poller would be reported `stale` most of the time.
+    this.cycleMs = Math.max(this.pollMs, ((2 + 2 * this.dexVenues.length) / rate) * 1_000);
     this.slippageBps = options.slippageBps ?? DEFAULT_JUPITER_SLIPPAGE_BPS;
     this.headers = options.apiKey === undefined ? {} : { 'x-api-key': options.apiKey };
+  }
+
+  /**
+   * The aggregator quote is refreshed once per cycle. This only drives the health badge: the
+   * arbitrage scan still drops any quote older than its own limit (5 s on Solana).
+   */
+  healthThresholds(): HealthThresholds {
+    return {
+      staleAfterMs: JUPITER_STALE_CYCLES * this.cycleMs,
+      downAfterMs: JUPITER_DOWN_CYCLES * this.cycleMs,
+    };
   }
 
   start(sink: FeedSink): Promise<void> {
@@ -242,18 +275,32 @@ export class JupiterAdapter implements FeedAdapter {
     }
   }
 
-  /** Best effort: confirms the DEX labels used for `dexes=` are known to Jupiter. */
+  /** The `dexes=` label currently used for `venue` (the served one once the label map loaded). */
+  labelFor(venue: SolanaOnchainVenue): string {
+    return this.labels[venue];
+  }
+
+  /**
+   * Best effort: takes the `dexes=` label of each venue from Jupiter's program-id map. A venue whose
+   * program is not listed (or a failed request) keeps the built-in label.
+   */
   private async loadLabels(): Promise<void> {
     try {
-      const labels = await this.get(
+      const served = await this.get(
         `${this.baseUrl}/swap/v1/program-id-to-label`,
         JupiterProgramLabelsSchema,
       );
-      const known = new Set(Object.values(labels));
       for (const venue of this.dexVenues) {
-        const label = JUPITER_DEX_LABELS[venue];
-        if (!known.has(label)) {
-          this.logger.warn({ venue, label }, 'jupiter does not list this DEX label');
+        const programId = JUPITER_DEX_PROGRAM_IDS[venue];
+        const label = served[programId];
+        if (label === undefined || label.length === 0) {
+          this.logger.warn(
+            { venue, programId, label: this.labels[venue] },
+            'jupiter does not list this DEX program; keeping the built-in label',
+          );
+        } else if (label !== this.labels[venue]) {
+          this.logger.info({ venue, from: this.labels[venue], to: label }, 'jupiter DEX label');
+          this.labels[venue] = label;
         }
       }
     } catch (error) {
@@ -326,7 +373,7 @@ export class JupiterAdapter implements FeedAdapter {
   }
 
   private async pollDex(venue: SolanaOnchainVenue): Promise<void> {
-    const label = JUPITER_DEX_LABELS[venue];
+    const label = this.labels[venue];
     try {
       const buy = await this.quoteV1(USDC_SOLANA.address, SOL.address, this.buyAmount(), label);
       const mid =

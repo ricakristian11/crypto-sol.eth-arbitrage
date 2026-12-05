@@ -1,0 +1,278 @@
+{
+  "total": 136,
+  "pages": 28,
+  "current_page": 1,
+  "page_size": 5,
+  "data": [
+    {
+      "address": "BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y",
+      "name": "SOL-USDC",
+      "token_x": {
+        "address": "So11111111111111111111111111111111111111112",
+        "name": "Wrapped SOL",
+        "symbol": "SOL",
+        "decimals": 9,
+        "is_verified": true,
+        "holders": 3820662,
+        "freeze_authority_disabled": true,
+        "total_supply": 636639246.9984534,
+        "price": 57.42858708084773,
+        "market_cap": 33881929894.246727
+      },
+      "token_y": {
+        "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "name": "USD Coin",
+        "symbol": "USDC",
+        "decimals": 6,
+        "is_verified": true,
+        "holders": 5248202,
+        "freeze_authority_disabled": false,
+        "total_supply": 8100971977.323323,
+        "price": 0.999398501335554,
+        "market_cap": 8096099253.498248
+      },
+      "reserve_x": "DwZz4S1Z1LBXomzmncQRVKCYhjCqSAMQ6RPKbUAadr7H",
+      "reserve_y": "4N22J4vW2juHocTntJNmXywSonYjkndCwahjZ2cYLDgb",
+      "token_x_amount": 38167.294570416,
+      "token_y_amount": 232418.999346,
+      "created_at": 1715468384000,
+      "reward_mint_x": "11111111111111111111111111111111",
+      "reward_mint_y": "11111111111111111111111111111111",
+      "pool_config": {
+        "bin_step": 10,
+        "base_fee_pct": 0.1,
+        "max_fee_pct": 0.0,
+        "protocol_fee_pct": 5.0,
+        "collect_fee_mode": 0,
+        "pair_type": 0
+      },
+      "dynamic_fee_pct": 0.0036816,
+      "tvl": 2424338.530215957,
+      "current_price": 57.465417209428665,
+      "apr": 0.399854710370238,
+      "apy": 329.11706247879283,
+      "has_farm": false,
+      "farm_apr": 0.0,
+      "farm_apy": 0.0,
+      "volume": {
+        "30m": 47239.711161453095,
+        "1h": 118447.84838484538,
+        "2h": 252466.30158126488,
+        "4h": 539178.1306855786,
+        "12h": 3738341.7944602417,
+        "24h": 9291971.603846036
+      },
+      "fees": {
+        "30m": 43.79316723778012,
+        "1h": 110.30605559062562,
+        "2h": 233.1218027905266,
+        "4h": 500.06581800292474,
+        "12h": 4434.010427715505,
+        "24h": 9693.8318083891
+      },
+      "protocol_fees": {
+        "30m": 4.817075819397215,
+        "1h": 12.16249173750783,
+        "2h": 25.64963923278113,
+        "4h": 54.74522895133063,
+        "12h": 483.9571376032634,
+        "24h": 1066.149968867
+      },
+      "fee_tvl_ratio": {
+        "30m": 0.001806396536290626,
+        "1h": 0.004549944416417772,
+        "2h": 0.009615893155390324,
+        "4h": 0.02062689726580303,
+        "12h": 0.18289567947924043,
+        "24h": 0.399854710370238
+      },
+      "cumulative_metrics": {
+        "volume": 12450169154.17643,
+        "fees": 12300550.770431506
+      },
+      "is_blacklisted": false,
+      "launchpad": "",
+      "tags": []
+    },
+    {
+      "address": "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6",
+      "name": "SOL-USDC",
+      "token_x": {
+        "address": "So11111111111111111111111111111111111111112",
+        "name": "Wrapped SOL",
+        "symbol": "SOL",
+        "decimals": 9,
+        "is_verified": true,
+        "holders": 3820662,
+        "freeze_authority_disabled": true,
+        "total_supply": 636639246.9984534,
+        "price": 57.42858708084773,
+        "market_cap": 33881929894.246727
+      },
+      "token_y": {
+        "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "name": "USD Coin",
+        "symbol": "USDC",
+        "decimals": 6,
+        "is_verified": true,
+        "holders": 5248202,
+        "freeze_authority_disabled": false,
+        "total_supply": 8100971977.323323,
+        "price": 0.999398501335554,
+        "market_cap": 8096099253.498248
+      },
+      "reserve_x": "EYj9xKw6ZszwpyNibHY7JD5o3QgTVrSdcBp1fMJhrR9o",
+      "reserve_y": "CoaxzEh8p5YyGLcj36Eo3cUThVJxeKCs7qvLAGDYwBcz",
+      "token_x_amount": 31977.339833418,
+      "token_y_amount": 467984.042859,
+      "created_at": 1711766862000,
+      "reward_mint_x": "11111111111111111111111111111111",
+      "reward_mint_y": "11111111111111111111111111111111",
+      "pool_config": {
+        "bin_step": 4,
+        "base_fee_pct": 0.04,
+        "max_fee_pct": 0.0,
+        "protocol_fee_pct": 5.0,
+        "collect_fee_mode": 0,
+        "pair_type": 0
+      },
+      "dynamic_fee_pct": 1.37e-5,
+      "tvl": 2303349.9215845694,
+      "current_price": 57.43917987082522,
+      "apr": 0.8216968448126647,
+      "apy": 1882.4894215694453,
+      "has_farm": false,
+      "farm_apr": 0.0,
+      "farm_apy": 0.0,
+      "volume": {
+        "30m": 642211.6234602156,
+        "1h": 1596539.1098731104,
+        "2h": 3198162.199842787,
+        "4h": 6385535.225456738,
+        "12h": 19883251.069355197,
+        "24h": 31346040.167158872
+      },
+      "fees": {
+        "30m": 270.38835377613583,
+        "1h": 684.4694702666293,
+        "2h": 1371.7013717746308,
+        "4h": 2893.9265875749425,
+        "12h": 13370.003624615896,
+        "24h": 18926.55363065539
+      },
+      "protocol_fees": {
+        "30m": 29.818678356194287,
+        "1h": 75.42852887518977,
+        "2h": 150.792580625505,
+        "4h": 317.4644507381189,
+        "12h": 1533.14937279356,
+        "24h": 2142.6382995547506
+      },
+      "fee_tvl_ratio": {
+        "30m": 0.011738917792834732,
+        "1h": 0.029716260818753695,
+        "2h": 0.059552452665593295,
+        "4h": 0.12563990214669993,
+        "12h": 0.5804590739481789,
+        "24h": 0.8216968448126646
+      },
+      "cumulative_metrics": {
+        "volume": 27295392396.895153,
+        "fees": 11934023.042509392
+      },
+      "is_blacklisted": false,
+      "launchpad": "",
+      "tags": []
+    },
+    {
+      "address": "BVRbyLjjfSBcoyiYFuxbgKYnWuiFaF9CSXEa5vdSZ9Hh",
+      "name": "SOL-USDC",
+      "token_x": {
+        "address": "So11111111111111111111111111111111111111112",
+        "name": "Wrapped SOL",
+        "symbol": "SOL",
+        "decimals": 9,
+        "is_verified": true,
+        "holders": 3820662,
+        "freeze_authority_disabled": true,
+        "total_supply": 636639246.9984534,
+        "price": 57.42858708084773,
+        "market_cap": 33881929894.246727
+      },
+      "token_y": {
+        "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "name": "USD Coin",
+        "symbol": "USDC",
+        "decimals": 6,
+        "is_verified": true,
+        "holders": 5248202,
+        "freeze_authority_disabled": false,
+        "total_supply": 8100971977.323323,
+        "price": 0.999398501335554,
+        "market_cap": 8096099253.498248
+      },
+      "reserve_x": "FMzVsENjscefpAtUJYBUTeJAYaKNfFQBHjTZE1AQRFYY",
+      "reserve_y": "7du3jFJK4rhf9JnZSQmhr6qPkgdQyJ88528qyxpYPPtL",
+      "token_x_amount": 19556.726758658,
+      "token_y_amount": 129355.94137000002,
+      "created_at": 1711808749000,
+      "reward_mint_x": "11111111111111111111111111111111",
+      "reward_mint_y": "11111111111111111111111111111111",
+      "pool_config": {
+        "bin_step": 20,
+        "base_fee_pct": 0.2,
+        "max_fee_pct": 0.0,
+        "protocol_fee_pct": 5.0,
+        "collect_fee_mode": 0,
+        "pair_type": 0
+      },
+      "dynamic_fee_pct": 0.0046019,
+      "tvl": 1251795.5093482956,
+      "current_price": 57.54742980846947,
+      "apr": 0.3805066917940549,
+      "apy": 299.96776737551767,
+      "has_farm": false,
+      "farm_apr": 0.0,
+      "farm_apy": 0.0,
+      "volume": {
+        "30m": 12453.64254349506,
+        "1h": 28572.325313076668,
+        "2h": 54617.282469177,
+        "4h": 164800.92640913243,
+        "12h": 1104348.986881774,
+        "24h": 2191026.8936981712
+      },
+      "fees": {
+        "30m": 22.71749624362342,
+        "1h": 52.099117828597336,
+        "2h": 99.32825779952069,
+        "4h": 299.43781258170617,
+        "12h": 2782.011870451036,
+        "24h": 4763.165680647739
+      },
+      "protocol_fees": {
+        "30m": 2.436683366638015,
+        "1h": 5.529038900352585,
+        "2h": 10.735147009563727,
+        "4h": 32.64694066602274,
+        "12h": 317.77825670646104,
+        "24h": 535.423425701321
+      },
+      "fee_tvl_ratio": {
+        "30m": 0.0018147929173711848,
+        "1h": 0.004161951168503628,
+        "2h": 0.007934862927510623,
+        "4h": 0.023920665184171987,
+        "12h": 0.22224171996745656,
+        "24h": 0.3805066917940549
+      },
+      "cumulative_metrics": {
+        "volume": 5778972282.910428,
+        "fees": 11384308.520845791
+      },
+      "is_blacklisted": false,
+      "launchpad": "",
+      "tags": []
+    }
+  ]
+}
