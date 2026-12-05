@@ -3,6 +3,11 @@
  * global and per-IP connection caps, a per-connection inbound rate limit, heartbeat ping/pong,
  * an idle timeout for sockets that never say hello, zod-validated client messages, one serialised
  * payload per broadcast and a bounded outbound buffer per client.
+ *
+ * `socket.close()` only starts the closing handshake, and a peer is free never to answer it. Every
+ * socket the hub closes (for cause, at a cap, at shutdown) is therefore tracked until its `close`
+ * event and terminated after a grace period; one closed for cause is inert from that moment (no
+ * message handling, no log line) and keeps its place in the caps until it is really gone.
  */
 import fastifyWebsocket from '@fastify/websocket';
 import type { FastifyInstance } from 'fastify';
@@ -33,6 +38,11 @@ export const WS_HELLO_TIMEOUT_MS = 10_000;
 export const WS_INBOUND_PER_SEC = 10;
 export const WS_INBOUND_BURST = 20;
 export const WS_MAX_BUFFERED_BYTES = 1024 * 1024;
+/**
+ * A socket closed for cause (abuse, rate limit, hello timeout, cap refusal) that has not finished the
+ * close handshake this long after its close frame is terminated.
+ */
+export const WS_CLOSE_GRACE_MS = 1_000;
 /** A client that has not completed the close handshake this long after shutdown is terminated. */
 export const WS_SHUTDOWN_GRACE_MS = 1_000;
 
@@ -56,10 +66,14 @@ export interface HubOptions {
   inboundPerSec?: number;
   inboundBurst?: number;
   maxBufferedBytes?: number;
+  closeGraceMs?: number;
 }
 
 export interface HubStats {
+  /** Sockets counted against the caps: open ones and those closed for cause but not yet gone. */
   connections: number;
+  /** Sockets with a close frame sent and a terminate deadline pending (refused ones included). */
+  closing: number;
   closedForAbuse: number;
   droppedSlow: number;
   refused: number;
@@ -70,6 +84,8 @@ interface Client {
   ip: string;
   chain: Chain | null;
   hello: boolean;
+  /** Closed for cause: no longer handled, still counted until the socket's `close` event. */
+  closing: boolean;
   tokens: number;
   lastRefill: number;
   missedPongs: number;
@@ -100,7 +116,10 @@ export class Hub {
   private readonly inboundPerSec: number;
   private readonly inboundBurst: number;
   private readonly maxBufferedBytes: number;
+  private readonly closeGraceMs: number;
   private readonly clients = new Set<Client>();
+  /** Every socket with a close frame sent, with the timer that terminates it. */
+  private readonly expiring = new Map<WebSocket, TimerHandle>();
   private readonly perIp = new Map<string, number>();
   private readonly unsubscribe: (() => void)[] = [];
   private closedForAbuse = 0;
@@ -119,6 +138,7 @@ export class Hub {
     this.inboundPerSec = options.inboundPerSec ?? WS_INBOUND_PER_SEC;
     this.inboundBurst = options.inboundBurst ?? WS_INBOUND_BURST;
     this.maxBufferedBytes = options.maxBufferedBytes ?? WS_MAX_BUFFERED_BYTES;
+    this.closeGraceMs = options.closeGraceMs ?? WS_CLOSE_GRACE_MS;
     this.subscribe();
   }
 
@@ -129,6 +149,7 @@ export class Hub {
   stats(): HubStats {
     return {
       connections: this.clients.size,
+      closing: this.expiring.size,
       closedForAbuse: this.closedForAbuse,
       droppedSlow: this.droppedSlow,
       refused: this.refused,
@@ -137,21 +158,27 @@ export class Hub {
 
   /** Called by the `/ws` route for every upgraded connection. */
   handleConnection(socket: WebSocket, ip: string): void {
+    // A socket that is turned away gets no message listener, so whatever it sends is discarded.
     if (this.closed) {
-      socket.close(WS_CLOSE.goingAway, 'shutting down');
+      this.expire(socket, WS_CLOSE.goingAway, 'shutting down', WS_SHUTDOWN_GRACE_MS);
       return;
     }
     if (this.clients.size >= this.maxConnections) {
       this.refused += 1;
       this.logger.warn({ ip, connections: this.clients.size }, 'ws connection cap reached');
-      socket.close(WS_CLOSE.tryAgainLater, 'too many connections');
+      this.expire(socket, WS_CLOSE.tryAgainLater, 'too many connections', this.closeGraceMs);
       return;
     }
     const ipCount = this.perIp.get(ip) ?? 0;
     if (ipCount >= this.maxPerIp) {
       this.refused += 1;
       this.logger.warn({ ip, connections: ipCount }, 'ws per-ip cap reached');
-      socket.close(WS_CLOSE.policyViolation, 'too many connections from this address');
+      this.expire(
+        socket,
+        WS_CLOSE.policyViolation,
+        'too many connections from this address',
+        this.closeGraceMs,
+      );
       return;
     }
     const now = this.clock.now();
@@ -160,6 +187,7 @@ export class Hub {
       ip,
       chain: null,
       hello: false,
+      closing: false,
       tokens: this.inboundBurst,
       lastRefill: now,
       missedPongs: 0,
@@ -170,10 +198,7 @@ export class Hub {
     };
     client.helloTimer = this.clock.setTimeout(() => {
       client.helloTimer = null;
-      if (!client.hello) {
-        this.closedForAbuse += 1;
-        socket.close(WS_CLOSE.policyViolation, 'hello expected');
-      }
+      if (!client.hello) this.abuse(client, WS_CLOSE.policyViolation, 'hello expected');
     }, this.helloTimeoutMs);
     this.clients.add(client);
     this.perIp.set(ip, ipCount + 1);
@@ -226,23 +251,18 @@ export class Hub {
   /**
    * Closes every socket (server shutdown) and detaches from the runtimes. Clients get a 1001 close
    * frame; one that does not answer within the grace period is terminated so the HTTP server's own
-   * close (which waits for every connection to end) cannot hang on a stuck peer.
+   * close (which waits for every connection to end) cannot hang on a stuck peer. Sockets already
+   * closed for cause or refused at a cap keep the (shorter or equal) deadline they already have.
    */
   close(): void {
+    if (this.closed) return;
     this.closed = true;
     for (const fn of this.unsubscribe) fn();
     this.unsubscribe.length = 0;
     for (const client of [...this.clients]) {
       this.clearTimers(client);
-      const socket = client.socket;
-      try {
-        socket.close(WS_CLOSE.goingAway, 'server shutting down');
-      } catch {
-        socket.terminate();
-      }
-      this.clock.setTimeout(() => {
-        socket.terminate();
-      }, WS_SHUTDOWN_GRACE_MS);
+      client.closing = true;
+      this.expire(client.socket, WS_CLOSE.goingAway, 'server shutting down', WS_SHUTDOWN_GRACE_MS);
     }
     this.clients.clear();
     this.perIp.clear();
@@ -343,6 +363,8 @@ export class Hub {
   }
 
   private onMessage(client: Client, data: RawData, isBinary: boolean): void {
+    // Frames that arrive after the close frame went out (same chunk, or a peer that ignores it).
+    if (client.closing) return;
     if (!this.takeToken(client)) {
       this.abuse(client, WS_CLOSE.policyViolation, 'rate limit exceeded');
       return;
@@ -396,15 +418,45 @@ export class Hub {
     socket.ping();
   }
 
+  /**
+   * Closes a client for cause, once. From here on the socket is inert: its timers are cleared, its
+   * messages are no longer listened to, and nothing more is counted or logged for it. It stays in
+   * `clients` and `perIp` (so it still occupies its slot in both caps) until its `close` event,
+   * which the terminate deadline guarantees.
+   */
   private abuse(client: Client, code: number, reason: string): void {
+    if (client.closing) return;
+    client.closing = true;
     this.closedForAbuse += 1;
     this.logger.warn({ ip: client.ip, reason }, 'ws client closed');
+    this.clearTimers(client);
+    client.socket.removeAllListeners('message');
+    this.expire(client.socket, code, reason, this.closeGraceMs);
+  }
+
+  /**
+   * Sends a close frame and arms the deadline after which the socket is destroyed whether or not
+   * the peer answered. Works for any upgraded socket, including one that never became a client.
+   */
+  private expire(socket: WebSocket, code: number, reason: string, graceMs: number): void {
+    if (this.expiring.has(socket)) return;
     try {
-      client.socket.close(code, reason);
+      socket.close(code, reason);
     } catch {
-      client.socket.terminate();
+      socket.terminate();
+      return;
     }
-    this.drop(client);
+    const timer = this.clock.setTimeout(() => {
+      this.expiring.delete(socket);
+      socket.terminate();
+    }, graceMs);
+    this.expiring.set(socket, timer);
+    socket.once('close', () => {
+      const pending = this.expiring.get(socket);
+      if (pending === undefined) return;
+      this.clock.clearTimeout(pending);
+      this.expiring.delete(socket);
+    });
   }
 
   private clearTimers(client: Client): void {
