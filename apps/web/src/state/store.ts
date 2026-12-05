@@ -36,6 +36,12 @@ export interface ChainSlice {
   opportunities: OpportunityViewWire[];
   paperState: PaperStateWire | null;
   trades: PaperTradeWire[];
+  /**
+   * Counts ledger epochs seen by this client: it advances on `clear_trades` (own reset) and when a
+   * paper state reveals a reset by someone else or an API restart. A REST response requested in an
+   * earlier epoch describes a ledger that no longer exists.
+   */
+  tradesEpoch: number;
   patterns: PatternWire[];
   signals: SignalsWire | null;
   feeds: FeedStatusWire[];
@@ -101,6 +107,7 @@ export function emptyChainSlice(): ChainSlice {
     opportunities: [],
     paperState: null,
     trades: [],
+    tradesEpoch: 0,
     patterns: [],
     signals: null,
     feeds: [],
@@ -203,6 +210,35 @@ function mergeTrades(current: PaperTradeWire[], incoming: PaperTradeWire[]): Pap
   return next.length > TRADES_MAX ? next.slice(0, TRADES_MAX) : next;
 }
 
+/**
+ * The trade log after a paper state (snapshot / paper_state) arrived. Normally `lastTrades`, a
+ * capped tail of the server's log, is merged into the rows the client holds. When the state belongs
+ * to a new ledger epoch (a reset by any client, or an API restart) the old rows are not in the
+ * server's ledger any more and merging would keep them next to the new ones, so the log is replaced.
+ * A new epoch shows as one of:
+ *  - the server's trade count went down;
+ *  - the client would hold more trades than the server has settled in total;
+ *  - an id the client knows comes back with another timestamp (ids restart with the process).
+ */
+function reconcileTrades(
+  slice: ChainSlice,
+  state: PaperStateWire,
+): Pick<ChainSlice, 'trades' | 'tradesEpoch'> {
+  const total = state.metrics.trades;
+  const known = new Map<string, number>();
+  for (const t of slice.trades) known.set(t.id, t.ts);
+  const reused = state.lastTrades.some((t) => {
+    const ts = known.get(t.id);
+    return ts !== undefined && ts !== t.ts;
+  });
+  const merged = mergeTrades(slice.trades, state.lastTrades);
+  const shrank = slice.paperState !== null && total < slice.paperState.metrics.trades;
+  if (!reused && !shrank && merged.length <= total) {
+    return { trades: merged, tradesEpoch: slice.tradesEpoch };
+  }
+  return { trades: mergeTrades([], state.lastTrades), tradesEpoch: slice.tradesEpoch + 1 };
+}
+
 export function applyEnvelope(slice: ChainSlice, envelope: WsEnvelope): ChainSlice {
   const lastTs = Math.max(slice.lastTs ?? 0, envelope.ts);
   switch (envelope.type) {
@@ -212,7 +248,7 @@ export function applyEnvelope(slice: ChainSlice, envelope: WsEnvelope): ChainSli
         quotes: mergeQuotes({}, p.quotes),
         opportunities: p.opportunities,
         paperState: p.paperState,
-        trades: mergeTrades(slice.trades, p.paperState.lastTrades),
+        ...reconcileTrades(slice, p.paperState),
         patterns: p.patterns,
         signals: p.signals,
         feeds: p.feeds,
@@ -236,7 +272,7 @@ export function applyEnvelope(slice: ChainSlice, envelope: WsEnvelope): ChainSli
       return {
         ...slice,
         paperState: envelope.payload,
-        trades: mergeTrades(slice.trades, envelope.payload.lastTrades),
+        ...reconcileTrades(slice, envelope.payload),
         lastTs,
       };
     case 'feed_status':
@@ -293,10 +329,12 @@ export function reduce(state: AppState, action: Action): AppState {
     }
     case 'clear_trades': {
       // After POST /api/paper/reset: the server's ledger is empty, so the merged list must not keep
-      // the previous epoch's rows next to the new ones.
+      // the previous epoch's rows next to the new ones. The epoch advances even when there is
+      // nothing to clear, so a REST poll still in flight (sent before the reset) is recognised as
+      // stale by `refreshChain` and cannot bring the old rows back.
       const slice = state.chains[action.chain];
-      if (slice.trades.length === 0) return state;
-      return { ...state, chains: { ...state.chains, [action.chain]: { ...slice, trades: [] } } };
+      const next = { ...slice, trades: [], tradesEpoch: slice.tradesEpoch + 1 };
+      return { ...state, chains: { ...state.chains, [action.chain]: next } };
     }
     case 'connection':
       return state.connection === action.status ? state : { ...state, connection: action.status };

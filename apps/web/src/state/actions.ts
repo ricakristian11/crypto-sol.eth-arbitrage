@@ -38,6 +38,7 @@ function serverTs(quotes: readonly VenueQuoteWire[] | null): number | null {
 /** Reload everything the view of one chain shows via REST (also used while the socket is down). */
 export async function refreshChain(store: Store, chain: Chain): Promise<void> {
   const llmEnabled = store.getState().config?.llm.enabled ?? true;
+  const ledgerEpoch = store.getState().chains[chain].tradesEpoch;
   const [prices, opportunities, paperState, trades, signals, patterns] = await Promise.all([
     api.getPrices(chain),
     api.getOpportunities(chain),
@@ -61,15 +62,21 @@ export async function refreshChain(store: Store, chain: Chain): Promise<void> {
       envelope: { type: 'opportunities', chain, ts, payload: opps },
     });
   }
+  // The ledger was reset (here or by another client) while these requests were in flight: the paper
+  // state and trade list describe the previous epoch and would put its rows back. Drop them; the
+  // reset's own refresh, the next poll or the next WS paper_state delivers the current ledger.
+  const sameLedger = store.getState().chains[chain].tradesEpoch === ledgerEpoch;
   const paper = surface(store, 'GET /api/paper/state', paperState);
-  if (paper !== null) {
+  if (paper !== null && sameLedger) {
     store.dispatch({
       type: 'envelope',
       envelope: { type: 'paper_state', chain, ts, payload: paper },
     });
   }
   const tradeList = surface(store, 'GET /api/paper/trades', trades);
-  if (tradeList !== null) store.dispatch({ type: 'trades', chain, trades: tradeList });
+  if (tradeList !== null && sameLedger) {
+    store.dispatch({ type: 'trades', chain, trades: tradeList });
+  }
   const sig = surface(store, 'GET /api/signals', signals);
   if (sig !== null) {
     store.dispatch({ type: 'envelope', envelope: { type: 'signals', chain, ts, payload: sig } });

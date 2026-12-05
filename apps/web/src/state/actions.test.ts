@@ -50,6 +50,49 @@ describe('refreshChain', () => {
   });
 });
 
+describe('refreshChain racing a ledger reset', () => {
+  it('drops a paper state and trade list that were requested before the reset', async () => {
+    // REST fallback polling: the poll goes out, the user resets the ledger, the poll comes back.
+    const release: (() => void)[] = [];
+    const held = (body: unknown) => (): Promise<unknown> =>
+      new Promise((resolve) => {
+        release.push(() => {
+          resolve(body);
+        });
+      });
+    stubFetch({
+      '/api/prices': SOLANA_QUOTES,
+      '/api/opportunities': [],
+      '/api/paper/state': held(PAPER_STATE),
+      '/api/paper/trades': held(PAPER_STATE.lastTrades),
+      '/api/signals': SIGNALS,
+      '/api/patterns': [],
+    });
+    const store = fixtureStore();
+    expect(store.getState().chains.solana.trades).toHaveLength(3);
+    const poll = refreshChain(store, 'solana');
+    await vi.waitFor(() => {
+      expect(release).toHaveLength(2);
+    });
+    // What resetPaper does once POST /api/paper/reset has answered.
+    store.dispatch({ type: 'clear_trades', chain: 'solana' });
+    const fresh = {
+      ...PAPER_STATE,
+      metrics: { ...PAPER_STATE.metrics, trades: 0, wins: 0, losses: 0 },
+      lastTrades: [],
+    };
+    store.dispatch({
+      type: 'envelope',
+      envelope: { type: 'paper_state', chain: 'solana', ts: T0 + 9000, payload: fresh },
+    });
+    for (const fn of release) fn();
+    await poll;
+    expect(store.getState().chains.solana.trades).toEqual([]);
+    expect(store.getState().chains.solana.paperState).toBe(fresh);
+    expect(store.getState().errors).toEqual([]);
+  });
+});
+
 describe('refreshHealth', () => {
   it('shows the state of a 503 health response instead of only raising an error', async () => {
     // /api/health answers 503 with its usual body when a chain stops ticking.

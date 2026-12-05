@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { WsEnvelope } from '@arb/core/wire';
+import type { PaperStateWire, PaperTradeWire, WsEnvelope } from '@arb/core/wire';
 import {
   ETHEREUM_QUOTES,
   FAILED_TRADE,
@@ -155,6 +155,92 @@ describe('applyEnvelope', () => {
   });
 });
 
+describe('applyEnvelope: a new ledger epoch replaces the trade log', () => {
+  const paper = (trades: number, lastTrades: PaperTradeWire[]): PaperStateWire => ({
+    ...PAPER_STATE,
+    metrics: { ...PAPER_STATE.metrics, trades, wins: 0, losses: trades },
+    lastTrades,
+  });
+  const snapshot = (paperState: PaperStateWire, ts: number): WsEnvelope =>
+    env(
+      'snapshot',
+      {
+        quotes: SOLANA_QUOTES,
+        opportunities: [],
+        paperState,
+        feeds: FEEDS,
+        patterns: [],
+        signals: SIGNALS,
+      },
+      'solana',
+      ts,
+    );
+
+  it('another client resets the ledger: the paper_state with zero trades empties the table', () => {
+    let slice = applyEnvelope(emptyChainSlice(), env('paper_state', PAPER_STATE));
+    expect(slice.trades).toHaveLength(3);
+    const epoch = slice.tradesEpoch;
+    slice = applyEnvelope(slice, env('paper_state', paper(0, []), 'solana', T0 + 5000));
+    expect(slice.trades).toEqual([]);
+    expect(slice.paperState?.metrics.trades).toBe(0);
+    expect(slice.tradesEpoch).toBe(epoch + 1);
+    // The snapshot of the reset ledger (reconnect) keeps it empty.
+    slice = applyEnvelope(slice, snapshot(paper(0, []), T0 + 6000));
+    expect(slice.trades).toEqual([]);
+  });
+
+  it('an API restart: the snapshot of a ledger with fewer trades replaces the old rows', () => {
+    let slice = applyEnvelope(emptyChainSlice(), env('paper_state', PAPER_STATE));
+    const reborn = { ...TRADE, id: 'solana-000001', ts: T0 + 60_000, settledTs: T0 + 60_500 };
+    slice = applyEnvelope(slice, snapshot(paper(1, [reborn]), T0 + 61_000));
+    expect(slice.trades).toEqual([reborn]);
+  });
+
+  it('an API restart seen late: a reused trade id with another timestamp marks the new epoch', () => {
+    // The new process has already settled more trades than the old one, so the count alone does
+    // not show the restart; `lastTrades` is capped, so the old rows would otherwise survive.
+    let slice = applyEnvelope(emptyChainSlice(), env('paper_state', PAPER_STATE));
+    const third = { ...TRADE, id: 'solana-000003', ts: T0 + 90_000, settledTs: T0 + 90_500 };
+    const fourth = { ...TRADE, id: 'solana-000004', ts: T0 + 91_000, settledTs: T0 + 91_500 };
+    slice = applyEnvelope(slice, snapshot(paper(4, [third, fourth]), T0 + 92_000));
+    expect(slice.trades).toEqual([fourth, third]);
+  });
+
+  it('a reset missed while disconnected: more local rows than the ledger holds means a new epoch', () => {
+    let slice = applyEnvelope(emptyChainSlice(), env('paper_state', PAPER_STATE));
+    // Ids are not reused within one process, so nothing collides and the count went up.
+    const next = [4, 5, 6, 7].map((n) => ({
+      ...TRADE,
+      id: `solana-00000${String(n)}`,
+      ts: T0 + 100_000 + n,
+      settledTs: T0 + 100_500 + n,
+    }));
+    slice = applyEnvelope(slice, snapshot(paper(4, next), T0 + 101_000));
+    expect(slice.trades.map((t) => t.id)).toEqual([
+      'solana-000007',
+      'solana-000006',
+      'solana-000005',
+      'solana-000004',
+    ]);
+  });
+
+  it('keeps merging while the ledger only grows', () => {
+    let slice = applyEnvelope(emptyChainSlice(), env('paper_state', PAPER_STATE));
+    const epoch = slice.tradesEpoch;
+    const fourth = { ...TRADE, id: 'solana-000004', ts: T0 + 9000, settledTs: T0 + 9500 };
+    slice = applyEnvelope(slice, env('trade', fourth, 'solana', T0 + 9500));
+    // `lastTrades` is a capped tail: older rows the client already holds must stay.
+    slice = applyEnvelope(slice, env('paper_state', paper(4, [fourth]), 'solana', T0 + 9600));
+    expect(slice.trades.map((t) => t.id)).toEqual([
+      fourth.id,
+      FAILED_TRADE.id,
+      REVERTED_TRADE.id,
+      TRADE.id,
+    ]);
+    expect(slice.tradesEpoch).toBe(epoch);
+  });
+});
+
 describe('reduce: chain filtering and app-level actions', () => {
   it('routes an envelope to the slice of its chain only', () => {
     let state = initialState('solana');
@@ -265,7 +351,7 @@ describe('reduce: chain filtering and app-level actions', () => {
     expect(dataSourceFor(state)).toBe('live');
   });
 
-  it('clear_trades empties one chain ledger (after a reset) and is a no-op when already empty', () => {
+  it('clear_trades empties one chain ledger (after a reset) and starts a new trades epoch', () => {
     let state = reduce(initialState(), { type: 'trades', chain: 'solana', trades: [TRADE] });
     state = reduce(state, {
       type: 'trades',
@@ -274,8 +360,12 @@ describe('reduce: chain filtering and app-level actions', () => {
     });
     const cleared = reduce(state, { type: 'clear_trades', chain: 'solana' });
     expect(cleared.chains.solana.trades).toEqual([]);
+    expect(cleared.chains.solana.tradesEpoch).toBe(state.chains.solana.tradesEpoch + 1);
     expect(cleared.chains.ethereum.trades).toHaveLength(1);
-    expect(reduce(cleared, { type: 'clear_trades', chain: 'solana' })).toBe(cleared);
+    expect(cleared.chains.ethereum.tradesEpoch).toBe(state.chains.ethereum.tradesEpoch);
+    // Even with nothing to clear the epoch advances: a request still in flight predates the reset.
+    const again = reduce(cleared, { type: 'clear_trades', chain: 'solana' });
+    expect(again.chains.solana.tradesEpoch).toBe(cleared.chains.solana.tradesEpoch + 1);
   });
 
   it('keeps a bounded, de-duplicated error list and dismisses by id', () => {
