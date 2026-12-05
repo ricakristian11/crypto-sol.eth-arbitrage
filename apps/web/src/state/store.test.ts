@@ -186,20 +186,83 @@ describe('reduce: chain filtering and app-level actions', () => {
     expect(reduce(state, { type: 'select_chain', chain: 'ethereum' }).chain).toBe('ethereum');
   });
 
-  it('health seeds feed statuses only for chains without a feed_status envelope', () => {
+  it('health seeds the feed statuses of a chain that has none yet', () => {
     let state = initialState();
-    state = reduce(state, { type: 'envelope', envelope: env('feed_status', LIVE_FEEDS) });
-    state = reduce(state, { type: 'health', health: health() });
-    expect(state.chains.solana.feeds).toBe(LIVE_FEEDS);
-    expect(state.health?.env).toBe('dev');
     const h = health({
       chains: {
-        solana: { source: 'live', feeds: FEEDS },
-        ethereum: { source: 'down', feeds: FEEDS },
+        solana: { source: 'live', feeds: LIVE_FEEDS },
+        ethereum: { source: 'simulated', feeds: FEEDS },
       },
     });
     state = reduce(state, { type: 'health', health: h });
+    expect(state.health?.env).toBe('dev');
+    expect(state.chains.solana.feeds).toEqual(LIVE_FEEDS);
     expect(state.chains.ethereum.feeds).toEqual(FEEDS);
+  });
+
+  it('a health response newer than the last feed status replaces it (REST fallback polling)', () => {
+    // The socket is down: the 15 s health poll is the only source of feed statuses.
+    let state = initialState();
+    state = reduce(state, { type: 'envelope', envelope: env('feed_status', LIVE_FEEDS) });
+    expect(dataSourceFor(state)).toBe('live');
+    const down = LIVE_FEEDS.map((f) => ({ ...f, health: 'down' as const }));
+    state = reduce(state, {
+      type: 'health',
+      health: health({
+        ts: T0 + 15_000,
+        chains: {
+          solana: { source: 'down', feeds: down },
+          ethereum: { source: 'simulated', feeds: [] },
+        },
+      }),
+    });
+    expect(state.chains.solana.feeds).toEqual(down);
+    expect(dataSourceFor(state)).toBe('down');
+    // Beta: the simulated fallback took over. The badge must say so without a reload.
+    const substituted = LIVE_FEEDS.map((f) => ({ ...f, source: 'simulated' as const }));
+    state = reduce(state, {
+      type: 'health',
+      health: health({
+        ts: T0 + 30_000,
+        chains: {
+          solana: { source: 'simulated', feeds: substituted },
+          ethereum: { source: 'simulated', feeds: [] },
+        },
+      }),
+    });
+    expect(dataSourceFor(state)).toBe('simulated');
+    // No statuses at all: fall back to the chain source health reports.
+    state = reduce(state, {
+      type: 'health',
+      health: health({
+        ts: T0 + 45_000,
+        chains: {
+          solana: { source: 'mixed', feeds: [] },
+          ethereum: { source: 'simulated', feeds: [] },
+        },
+      }),
+    });
+    expect(state.chains.solana.feeds).toEqual([]);
+    expect(dataSourceFor(state)).toBe('mixed');
+  });
+
+  it('a health response older than the last feed_status envelope or snapshot is ignored for feeds', () => {
+    let state = initialState();
+    state = reduce(state, {
+      type: 'envelope',
+      envelope: env('feed_status', LIVE_FEEDS, 'solana', T0 + 20_000),
+    });
+    const stale = health({
+      ts: T0 + 15_000,
+      chains: {
+        solana: { source: 'simulated', feeds: FEEDS },
+        ethereum: { source: 'simulated', feeds: [] },
+      },
+    });
+    state = reduce(state, { type: 'health', health: stale });
+    expect(state.chains.solana.feeds).toBe(LIVE_FEEDS);
+    expect(state.health).toBe(stale);
+    expect(dataSourceFor(state)).toBe('live');
   });
 
   it('clear_trades empties one chain ledger (after a reset) and is a no-op when already empty', () => {
