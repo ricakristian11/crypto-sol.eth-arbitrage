@@ -12,7 +12,8 @@ allow-list below, structured outputs, refusal handling, cost meter.
    (breakeven bps), positive-net counts, hour-of-day profile, paper-trade counts and the last 20 trades, and the
    current regression coefficients and OOS metrics. Numbers and enums only; raw ticks are never sent.
 2. `miner.mine(digest, { model?, effort? })` (`packages/llm/src/miner.ts` → `providers/anthropic.ts`) sends one
-   `client.beta.messages.parse` request with:
+   streamed request (`client.beta.messages.stream(params)` read with `finalMessage()`, so a long generation has
+   no HTTP response timeout to run into) with:
    - a stable system prompt (`prompt.ts`, built only from in-repo constants: feature list, rule limits, venue
      registry; cached with `cache_control: { type: 'ephemeral' }`) describing the rule DSL and the closed feature list;
    - the digest as the user message (`buildUserMessage`, 6 significant digits);
@@ -80,10 +81,18 @@ search-aware evaluation _none_ of the LLM-proposed strategies survived, while a 
   price row is charged at the highest known rates and logged at warn.
 - `stop_reason === 'refusal'` → logged, returned as `refused { category, explanation }` / `refusal` text,
   shown in the dashboard refusal banner, no rules (never thrown); `max_tokens` → `TruncatedOutputError`;
-  unparseable output → `InvalidOutputError` (both 502 `invalid_model_output`; the detail is `output is not valid
-JSON` or schema paths with fixed labels such as `notes: expected string`, never the parser's message, which
-  would quote model text). SDK errors map most-specific-first
-  to `ProviderError` (502 `provider_error`) carrying status, API error type and request id only, never the key.
+  unparseable output → `InvalidOutputError` (both 502 `invalid_model_output`). The detail of the latter is
+  `output is not valid JSON` or schema paths with fixed labels such as `notes: expected string`, never the
+  parser's message, which would quote model text. SDK errors map most-specific-first to `ProviderError`
+  (502 `provider_error`) carrying status, API error type and request id only, never the key.
+- Timeouts and retries: one wall-clock deadline per run (`DEFAULT_TIMEOUT_MS`, 10 minutes, SDK retries
+  included). The SDK retries, with backoff, only requests that failed before a response arrived (429, 5xx,
+  connection errors; `DEFAULT_MAX_RETRIES` = 2); its own time-to-response limit is set beyond the deadline, so
+  the deadline always fires first and aborts through an `AbortSignal`, which the SDK never retries. A
+  generation that may already be paid for is therefore never re-sent. A run abandoned at the deadline
+  (`ProviderError` kind `timeout`) or broken after the stream opened is metered at the pre-call projection
+  (prompt + `max_tokens` at list price), because its real usage is never reported; a request refused before
+  the stream opened is not metered.
 - `usage.iterations` with a `fallback_message` entry marks the response `servedByFallback`; `model` then names
   the model that actually answered, and `usage` / `costUsd` in the mine response cover all attempts.
 - One run in flight per process (`MinerBusyError` → 409); the mine route is rate-limited per IP (burst 2, one
