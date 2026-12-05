@@ -1,16 +1,35 @@
 import { SOL, USDC_SOLANA } from '@arb/core';
 import { describe, expect, it } from 'vitest';
+import { FeedManager } from '../../manager.js';
+import { createAdaptersFor, parseFeedsConfig } from '../../registry.js';
 import { RateLimiter } from '../../util/rateLimiter.js';
 import { createFakeClock } from '../../testing/fakeClock.js';
 import { createFakeFetch, jsonResponse, type FakeFetch } from '../../testing/fakeFetch.js';
 import { createRecordingSink } from '../../testing/fakeSink.js';
 import { noopLogger } from '../../types.js';
 import {
+  METEORA_POOL,
+  ORCA_POOL,
+  RAYDIUM_VAULT_A,
+  RAYDIUM_VAULT_B,
+  discoveryRoutes,
+} from './discoveryFixtures.js';
+import {
+  activeIdForPrice,
+  encodeLbPair,
+  encodeSplTokenAccount,
+  encodeWhirlpool,
+  sqrtPriceX64,
+  toBase64,
+} from './encoders.js';
+import {
   JUPITER_DEX_LABELS,
   JUPITER_DEX_PROGRAM_IDS,
   JupiterAdapter,
+  jupiterCycleMs,
   jupiterQuoteV1Url,
 } from './jupiter.js';
+import type { SolanaRpcLike } from './rpc.js';
 import { SolanaDexShared } from './shared.js';
 
 const MID = 150;
@@ -254,6 +273,124 @@ describe('JupiterAdapter', () => {
       [expect.objectContaining({ venue: 'meteora', programId: JUPITER_DEX_PROGRAM_IDS.meteora })],
     );
   });
+  it('keeps every per-DEX override usable until its next refresh (keyless 16 s cycle)', async () => {
+    // Registry wiring, keyless: Jupiter refreshes each venue's override once per 16 s cycle.
+    const clock = createFakeClock();
+    const fake = createFakeFetch(discoveryRoutes());
+    jupiterRoutes(fake);
+    const accounts = new Map<string, Uint8Array>([
+      [RAYDIUM_VAULT_B, encodeSplTokenAccount(1_000n * 10n ** 9n)],
+      [RAYDIUM_VAULT_A, encodeSplTokenAccount(150_000n * 10n ** 6n)],
+      [
+        ORCA_POOL,
+        encodeWhirlpool({
+          sqrtPrice: sqrtPriceX64(150, SOL.decimals, USDC_SOLANA.decimals),
+          feeRate: 400,
+          tickSpacing: 4,
+          tokenMintA: SOL.address,
+          tokenMintB: USDC_SOLANA.address,
+        }),
+      ],
+      [
+        METEORA_POOL,
+        encodeLbPair({
+          activeId: activeIdForPrice(150, 20, SOL.decimals, USDC_SOLANA.decimals),
+          binStep: 20,
+          baseFactor: 10_000,
+          tokenXMint: SOL.address,
+          tokenYMint: USDC_SOLANA.address,
+        }),
+      ],
+    ]);
+    const solanaRpc: SolanaRpcLike = {
+      getMultipleAccounts: (addresses) =>
+        Promise.resolve(
+          addresses.map((a) => {
+            const data = accounts.get(a);
+            return data === undefined ? null : { data: [toBase64(data), 'base64'], owner: 'x' };
+          }),
+        ),
+      getRecentPrioritizationFees: () =>
+        Promise.resolve([{ prioritizationFee: 20_000n, slot: 1n }]),
+    };
+    const config = parseFeedsConfig({
+      env: 'dev',
+      mode: 'live',
+      fallback: 'none',
+      cex: { venues: [] },
+    });
+    const adapters = createAdaptersFor('solana', config, {
+      clock,
+      fetch: fake.fetch,
+      solanaRpc,
+      random: () => 0,
+    });
+    expect(adapters.map((a) => a.id)).toEqual(['solana-onchain', 'jupiter']);
+    const sink = createRecordingSink();
+    await Promise.all(adapters.map((a) => a.start(sink)));
+    await clock.advanceAsync(90_000, 250);
+    await Promise.all(adapters.map((a) => a.stop()));
+    for (const venue of ['raydium', 'orca', 'meteora']) {
+      const quotes = sink.quotes.filter((q) => q.venue === venue);
+      const first = quotes.findIndex((q) => q.latencyMs !== undefined);
+      expect(first).toBeGreaterThanOrEqual(0);
+      const afterFirst = quotes.slice(first);
+      expect(afterFirst.length).toBeGreaterThan(50);
+      // `latencyMs` marks a quote built from Jupiter amounts. Without it the venue fell back to
+      // the constant-product estimate: it must not flip between the two models every cycle.
+      expect(afterFirst.filter((q) => q.latencyMs === undefined)).toEqual([]);
+    }
+  });
+
+  it('stays live under the FeedManager on its real keyless cadence (one quote per 16 s)', async () => {
+    const clock = createFakeClock();
+    const fake = createFakeFetch();
+    jupiterRoutes(fake);
+    const adapter = new JupiterAdapter({
+      notionalUsd: 1_000,
+      shared: new SolanaDexShared(),
+      fetch: fake.fetch,
+      clock,
+      random: () => 0,
+    });
+    const manager = new FeedManager('solana', {
+      env: 'dev',
+      mode: 'live',
+      fallback: 'none',
+      adapters: () => [adapter],
+      clock,
+      random: () => 0,
+    });
+    const health: string[] = [];
+    const quoteTs: number[] = [];
+    manager.on('status', (s) => {
+      if (s.id === 'jupiter') health.push(s.health);
+    });
+    manager.on('quotes', (event) => quoteTs.push(event.updated.ts));
+    const start = clock.now();
+    await manager.start();
+    await clock.advanceAsync(120_000, 250);
+    // Labels + 2 aggregator requests at 0.5 req/s: first quote after ~4 s, then one per 16 s cycle.
+    expect(quoteTs.length).toBeGreaterThanOrEqual(7);
+    expect(quoteTs[0]).toBeLessThanOrEqual(start + 5_000);
+    const gaps = quoteTs.slice(1).map((ts, i) => ts - (quoteTs[i] ?? ts));
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(15_500);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(16_500);
+    expect(health).toEqual(['live']); // never stale between two polls
+    await manager.stop();
+  });
+
+  it('derives the request cycle from the request budget', () => {
+    expect(jupiterCycleMs(3, false)).toBe(16_000);
+    expect(jupiterCycleMs(3, true)).toBe(8_000);
+    expect(jupiterCycleMs(1, true)).toBe(4_000);
+    expect(jupiterCycleMs(0, true)).toBe(4_000); // never below the poll period
+    expect(jupiterCycleMs(3, true, 30_000)).toBe(30_000);
+    const keyless = new JupiterAdapter({ notionalUsd: 1_000, shared: new SolanaDexShared() });
+    expect(keyless.cycleMs).toBe(16_000);
+    expect(keyless.overrideMaxAgeMs).toBe(32_000);
+  });
+
   it('declares health thresholds on its own request cycle (keyless 16 s, keyed 8 s, never below pollMs)', () => {
     const make = (extra: { apiKey?: string; pollMs?: number }): JupiterAdapter =>
       new JupiterAdapter({ notionalUsd: 1_000, shared: new SolanaDexShared(), ...extra });
