@@ -29,7 +29,7 @@ day rollover, 0 = keep forever).
 
 | method/path                                   | body / query                               | returns (`@arb/core/wire`)                                                                               |
 | --------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`                             |                                            | `HealthWire`: feeds per chain, data source, env, llm                                                     |
+| `GET /api/health`                             |                                            | `HealthWire`: feeds per chain, data source, env, llm; 503 (same body) when a chain stopped ticking       |
 | `GET /api/config`                             |                                            | `PublicConfigWire`                                                                                       |
 | `GET` / `PUT /api/chain`                      | `{ chain }`                                | `ChainWire` (both chains always run; this is the view)                                                   |
 | `GET /api/prices`                             | `?chain=`                                  | `VenueQuoteWire[]` (every quote badged `source`)                                                         |

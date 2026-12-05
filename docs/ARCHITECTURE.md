@@ -422,6 +422,7 @@ chain; routes in `apps/api/src/routes/*.ts`, payload schemas in `@arb/core/wire`
 
 ```
 GET  /api/health                 HealthWire: ok, env, ts, uptimeSec, version, chains.{solana,ethereum}.{source, feeds[]}, llm
+                                 (503 with the same body when ok is false)
 GET  /api/config                 PublicConfigWire: env, chains, activeChain, notionalUsd, minNetBps, lrThresholdBps,
                                  gateMode, llm { enabled, provider, selectedModel, allowedModels } (no keys, URLs or paths)
 GET  /api/chain  | PUT /api/chain {chain}        ChainWire (the view selector; both chains always run)
@@ -469,6 +470,11 @@ As implemented (`apps/api`, verified against `@arb/core/wire`):
   outside the allow-list.
 - `PUT /api/patterns/:id {active}`: 404 `not_found`, 409 `not_eligible` unless the backtest bar
   (`LLM_MIN_SAMPLES`, positive average net bps) is met; manual deactivation sticks until re-activated.
+- `/api/health` is the liveness probe (Dockerfile `HEALTHCHECK`, ECS container check, ALB target group): `ok` is
+  true while the orchestrator is started and, once a chain has completed its first tick, every next tick completes
+  within `max(3 × TICK_INTERVAL_MS, 5 s)` of the previous one. A tick that throws is logged and does not count, so
+  a loop that fails on every cycle (or whose timer died) turns the answer into 503, with the same `HealthWire`
+  body, and the task is replaced. A feed that is down does not: the tick still runs and reports it as down.
 - Aggregate `source` in `/api/health` is `live | simulated | mixed | down`; a replayed file (`FEEDS=replay`)
   is reported as `simulated` at the aggregate level (`wireDataSource`) while every quote and feed status keeps
   `source: 'replay'`.
