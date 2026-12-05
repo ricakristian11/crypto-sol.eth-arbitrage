@@ -10,7 +10,8 @@
    (`packages/llm/src/prompt.ts`), so the model knows the unit and meaning. Add a label to `FEATURE_LABELS` in
    `apps/web/src/lib/rulePretty.ts` for the dashboard.
 4. Regression: `REGRESSION_FEATURES` standardises every feature automatically. If the feature must not be a model
-   input, list it in `REGRESSION_EXCLUDED` (`names.ts`). Re-run `pnpm backtest -- --write-docs` and commit the
+   input (cyclic or wrapping values such as `hour_utc`, the model's own output), list it in `REGRESSION_EXCLUDED`
+   (`names.ts`); rules can still reference it. Re-run `pnpm backtest -- --write-docs` and commit the
    refreshed `docs/VALIDATION.md`.
 5. Update `docs/ARCHITECTURE.md` §3.6 and the fixtures that carry full feature vectors
    (`packages/core/src/__fixtures__/market.ts`, `apps/web/src/__fixtures__/wire.ts`,

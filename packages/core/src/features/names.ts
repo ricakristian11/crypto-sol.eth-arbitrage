@@ -18,11 +18,23 @@ export type FeatureName = (typeof FEATURE_NAMES)[number];
 
 export type FeatureVector = Record<FeatureName, number>;
 
-/** Features the ridge regression must not use as inputs (its own output, for one). */
-export const REGRESSION_EXCLUDED: readonly FeatureName[] = ['lr_pred_bps'];
+/**
+ * Features the ridge regression must not use as inputs:
+ * - `lr_pred_bps` is its own output;
+ * - `hour_utc` wraps from 23.99 to 0 once a day. The model is fitted on a trailing window that spans
+ *   minutes to an hour, where the column's std is a fraction of an hour, so a linear input is hundreds
+ *   of sigma out at 00:00 UTC (and acts as a time-trend regressor the rest of the day). It stays a rule
+ *   feature: a threshold on the hour is well defined.
+ */
+export const REGRESSION_EXCLUDED: readonly FeatureName[] = ['lr_pred_bps', 'hour_utc'];
 
 export const REGRESSION_FEATURES: readonly FeatureName[] = FEATURE_NAMES.filter(
   (name) => !REGRESSION_EXCLUDED.includes(name),
+);
+
+/** Features a mined rule is told it may reference (the digest's `features`): all but the model's own output. */
+export const RULE_FEATURES: readonly FeatureName[] = FEATURE_NAMES.filter(
+  (name) => name !== 'lr_pred_bps',
 );
 
 export function isFeatureName(value: unknown): value is FeatureName {

@@ -112,6 +112,71 @@ describe('RidgeSignal', () => {
     expect(s.predict(f)).toBeCloseTo(27, 1);
   });
 
+  it('hour_utc is not a regression input: the prediction does not jump when the hour wraps at 00:00 UTC', () => {
+    // A default model fitted on the last minutes of the UTC day. The target drifts over the window, so
+    // a linear hour_utc input picks the drift up as a coefficient on a column whose std is ≈ 0.04 h;
+    // at 00:00:01 that column is −24 / 0.04 ≈ −600 sigma and the prediction used to jump by tens of bps.
+    const rng = createRng(17);
+    const s = new RidgeSignal();
+    expect(s.options.featureNames).not.toContain('hour_utc');
+    for (let i = 0; i < 500; i += 1) {
+      const f = emptyFeatureVector();
+      f.spread_bps = rng.uniform(0, 30);
+      f.vol_20 = rng.uniform(0, 5);
+      f.gas_bps = rng.uniform(0, 2);
+      f.hour_utc = 23.85 + (0.14 * i) / 499;
+      s.addSample(f, 0.8 * f.spread_bps - 5 + (8 * i) / 499 + rng.normal(0, 1));
+    }
+    const probe = emptyFeatureVector();
+    probe.spread_bps = 15;
+    probe.vol_20 = 2;
+    probe.gas_bps = 1;
+    const before = s.predict({ ...probe, hour_utc: 23 + 59 / 60 + 59 / 3_600 });
+    const after = s.predict({ ...probe, hour_utc: 1 / 3_600 });
+    expect(before).not.toBeNull();
+    expect(after).toBe(before);
+    expect(Math.abs(before ?? Number.NaN)).toBeLessThan(20);
+    expect(s.coefficients()?.hour_utc).toBe(0);
+  });
+
+  it('clamps each standardised input to ±inputClampSigma so a near-constant column cannot dominate', () => {
+    // secs_since_last_opp sits just under its 3 600 s cap for the whole window (std ≈ 0.6 s), then an
+    // opportunity appears and it drops to 0: about −6 000 sigma on a column with a real coefficient.
+    const fit = (inputClampSigma?: number): RidgeSignal => {
+      const rng = createRng(29);
+      const s = new RidgeSignal(inputClampSigma === undefined ? {} : { inputClampSigma });
+      for (let i = 0; i < 300; i += 1) {
+        const f = emptyFeatureVector();
+        f.spread_bps = rng.uniform(0, 30);
+        f.secs_since_last_opp = 3_600 - rng.uniform(0, 2);
+        s.addSample(
+          f,
+          0.8 * f.spread_bps - 5 + 3 * (3_600 - f.secs_since_last_opp) + rng.normal(0, 0.5),
+        );
+      }
+      return s;
+    };
+    const clamped = fit();
+    const unclamped = fit(Number.POSITIVE_INFINITY);
+    expect(DEFAULT_SIGNAL_OPTIONS.inputClampSigma).toBe(6);
+    expect(clamped.options.inputClampSigma).toBe(6);
+
+    const inRange = { ...emptyFeatureVector(), spread_bps: 12, secs_since_last_opp: 3_599 };
+    expect(clamped.predict(inRange)).toBe(unclamped.predict(inRange)); // within ±6 sigma: identical
+
+    const jump = { ...emptyFeatureVector(), spread_bps: 12, secs_since_last_opp: 0 };
+    const wild = unclamped.predict(jump) ?? Number.NaN;
+    const pred = clamped.predict(jump) ?? Number.NaN;
+    expect(Math.abs(wild)).toBeGreaterThan(5_000); // what the gate used to see
+    const coefficients = Object.values(clamped.coefficients() ?? {});
+    const reach = 6 * coefficients.reduce((sum, c) => sum + Math.abs(c), 0);
+    expect(Math.abs(pred - (clamped.intercept() ?? Number.NaN))).toBeLessThanOrEqual(reach + 1e-9);
+    expect(Math.abs(pred)).toBeLessThan(40);
+
+    expect(() => new RidgeSignal({ inputClampSigma: 0 })).toThrow(RangeError);
+    expect(() => new RidgeSignal({ inputClampSigma: Number.NaN })).toThrow(RangeError);
+  });
+
   it('validates options, exposes defaults and resets', () => {
     expect(DEFAULT_SIGNAL_OPTIONS).toMatchObject({
       lambda: 1,

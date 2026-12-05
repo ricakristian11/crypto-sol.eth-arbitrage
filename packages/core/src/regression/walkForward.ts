@@ -19,6 +19,11 @@ export interface RidgeSignalOptions {
   minSamples?: number;
   /** Out-of-sample records kept for metrics (bounded memory; metrics recover after bad stretches). */
   oosWindow?: number;
+  /**
+   * Each standardised input is clamped to ± this many sigma of the fitted window before it is weighted
+   * (`Infinity` disables it). Inside the range predictions are unchanged.
+   */
+  inputClampSigma?: number;
 }
 
 export interface SignalMetrics {
@@ -46,6 +51,7 @@ export const DEFAULT_SIGNAL_OPTIONS: Required<RidgeSignalOptions> = {
   window: 500,
   minSamples: 20,
   oosWindow: 5_000,
+  inputClampSigma: 6,
 };
 
 /**
@@ -63,8 +69,15 @@ export class RidgeSignal {
 
   constructor(options: RidgeSignalOptions = {}) {
     this.options = { ...DEFAULT_SIGNAL_OPTIONS, ...options };
-    const { refitEvery, window, minSamples, lambda, oosWindow } = this.options;
-    if (refitEvery < 1 || window < 1 || minSamples < 1 || lambda < 0 || oosWindow < 1) {
+    const { refitEvery, window, minSamples, lambda, oosWindow, inputClampSigma } = this.options;
+    if (
+      refitEvery < 1 ||
+      window < 1 ||
+      minSamples < 1 ||
+      lambda < 0 ||
+      oosWindow < 1 ||
+      !(inputClampSigma > 0)
+    ) {
       throw new RangeError('invalid RidgeSignal options');
     }
   }
@@ -92,12 +105,15 @@ export class RidgeSignal {
     return this.model !== null;
   }
 
-  /** Prediction for `features`, or null without a model or when the result is not finite. */
+  /**
+   * Prediction for `features`, or null without a model or when the result is not finite. Inputs are
+   * clamped to ±`inputClampSigma` of the fitted window, so no single column can run away with it.
+   */
   predict(features: FeatureVector): number | null {
     if (this.model === null) return null;
     const x = featuresToArray(features, this.options.featureNames);
     if (!x.every(Number.isFinite)) return null;
-    const pred = predict(this.model, x);
+    const pred = predict(this.model, x, this.options.inputClampSigma);
     return Number.isFinite(pred) ? pred : null;
   }
 

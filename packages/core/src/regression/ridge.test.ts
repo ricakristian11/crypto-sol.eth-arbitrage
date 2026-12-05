@@ -73,6 +73,28 @@ describe('fitRidge', () => {
     expect(z.every((r) => r[1] === 0)).toBe(true);
   });
 
+  it('predict clamps each standardised input to ±clampSigma when asked to', () => {
+    // y = 2·x0 + 3·x1 on x ∈ {−1, +1}²: means 0, stds 1, standardised coefficients (2, 3), intercept 10
+    const x = [
+      [-1, -1],
+      [-1, 1],
+      [1, -1],
+      [1, 1],
+    ];
+    const model = fitRidge(
+      x,
+      x.map(([a, b]) => 10 + 2 * (a ?? 0) + 3 * (b ?? 0)),
+      0,
+    );
+    expect(predict(model, [1, 1])).toBeCloseTo(15, 9);
+    expect(predict(model, [1_000, 1])).toBeCloseTo(2_013, 6); // unclamped by default
+    expect(predict(model, [1_000, 1], 6)).toBeCloseTo(10 + 2 * 6 + 3, 9);
+    expect(predict(model, [-1_000, -1_000], 6)).toBeCloseTo(10 - 12 - 18, 9);
+    expect(predict(model, [0.5, -0.5], 6)).toBe(predict(model, [0.5, -0.5])); // inside the range: identical
+    expect(() => predict(model, [1, 1], 0)).toThrow(RangeError);
+    expect(() => predict(model, [1, 1], Number.NaN)).toThrow(RangeError);
+  });
+
   it('validates its inputs', () => {
     expect(() => fitRidge([], [], 1)).toThrow(RangeError);
     expect(() => fitRidge([[1]], [1, 2], 1)).toThrow(RangeError);
