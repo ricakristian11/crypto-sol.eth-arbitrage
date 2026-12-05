@@ -164,6 +164,10 @@ describe('FeedManager policy', () => {
       rig({ env: 'prod', mode: 'simulated', fallback: 'none', allowSimulatedInProd: true }),
     ).not.toThrow();
     expect(() => rig({ env: 'prod', mode: 'live', fallback: 'none' })).not.toThrow();
+    expect(() => rig({ env: 'prod', mode: 'replay', fallback: 'none' })).toThrow(/FEEDS=replay/);
+    expect(() =>
+      rig({ env: 'prod', mode: 'replay', fallback: 'none', allowSimulatedInProd: true }),
+    ).not.toThrow();
     expect(() => rig({ env: 'beta' })).not.toThrow();
     expect(() => rig({ staleAfterMs: 0 })).toThrow(FeedConfigError);
   });

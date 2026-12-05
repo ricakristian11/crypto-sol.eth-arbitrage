@@ -9,6 +9,7 @@ import {
   createAdaptersFor,
   createFeedManager,
   createSharedCexFeeds,
+  isPrivateHost,
   parseFeedsConfig,
 } from './registry.js';
 import { ReplayAdapter } from './replay/replayAdapter.js';
@@ -58,12 +59,35 @@ describe('FeedsConfigSchema', () => {
     expect(() => parseFeedsConfig({ env: 'dev', mode: 'replay', fallback: 'none' })).toThrow(
       /replay\.file/,
     );
+    // Replayed data is not live data: prod needs the same explicit override as simulated mode.
+    const replay = { file: '/data/replay/x.jsonl' };
+    expect(() =>
+      parseFeedsConfig({ env: 'prod', mode: 'replay', fallback: 'none', replay }),
+    ).toThrow(/mode replay in prod requires allowSimulatedInProd/);
+    expect(() =>
+      parseFeedsConfig({
+        env: 'prod',
+        mode: 'replay',
+        fallback: 'none',
+        replay,
+        allowSimulatedInProd: true,
+      }),
+    ).not.toThrow();
     const http = { solana: { rpcUrl: 'http://127.0.0.1:8899' } };
     expect(() =>
       parseFeedsConfig({ env: 'dev', mode: 'live', fallback: 'none', ...http }),
     ).not.toThrow();
+    // Outside dev plain HTTP is accepted towards a private host only (see isPrivateHost below).
     expect(() =>
       parseFeedsConfig({ env: 'beta', mode: 'live', fallback: 'simulated', ...http }),
+    ).not.toThrow();
+    expect(() =>
+      parseFeedsConfig({
+        env: 'beta',
+        mode: 'live',
+        fallback: 'simulated',
+        solana: { rpcUrl: 'http://rpc.example.com:8899' },
+      }),
     ).toThrow(/protocol/);
     expect(() =>
       parseFeedsConfig({
@@ -179,5 +203,61 @@ describe('createAdaptersFor', () => {
     expect(() => createFeedManager('ethereum', prod, {}, { fallback: 'simulated' })).toThrow(
       FeedConfigError,
     );
+  });
+});
+
+describe('isPrivateHost', () => {
+  it('accepts loopback, RFC 1918, unique-local IPv6 and *.internal, and nothing public', () => {
+    for (const host of [
+      'localhost',
+      '127.0.0.1',
+      '10.0.1.5',
+      '172.16.0.1',
+      '172.31.255.254',
+      '192.168.1.10',
+      '::1',
+      '[fd12:3456:789a::1]',
+      'solana-rpc.internal',
+      'ETH-RPC.Internal',
+    ]) {
+      expect(isPrivateHost(host), host).toBe(true);
+    }
+    for (const host of [
+      '8.8.8.8',
+      '172.15.0.1',
+      '172.32.0.1',
+      '192.169.0.1',
+      '11.0.0.1',
+      '999.1.1.1',
+      'rpc.example.com',
+      'internal.example.com',
+      'evil-internal',
+      '[2001:db8::1]',
+    ]) {
+      expect(isPrivateHost(host), host).toBe(false);
+    }
+  });
+
+  it('lets beta and prod use plain HTTP towards a private node only', () => {
+    const base = { mode: 'live', fallback: 'none' } as const;
+    for (const env of ['beta', 'prod'] as const) {
+      expect(() =>
+        parseFeedsConfig({
+          ...base,
+          env,
+          solana: { rpcUrl: 'http://10.0.1.5:8899' },
+          ethereum: { rpcUrls: ['http://eth-rpc.internal:8545'] },
+        }),
+      ).not.toThrow();
+      expect(() =>
+        parseFeedsConfig({ ...base, env, solana: { rpcUrl: 'http://rpc.example.com:8899' } }),
+      ).toThrow(/solana\.rpcUrl: protocol must be https:/);
+      expect(() =>
+        parseFeedsConfig({ ...base, env, ethereum: { rpcUrls: ['http://1.2.3.4:8545'] } }),
+      ).toThrow(/ethereum\.rpcUrls\[0\]: protocol must be https:/);
+    }
+    expect(() =>
+      parseFeedsConfig({ ...base, env: 'dev', solana: { rpcUrl: 'http://rpc.example.com:8899' } }),
+    ).not.toThrow();
   });
 });
