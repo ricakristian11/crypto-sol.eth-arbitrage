@@ -22,6 +22,7 @@ import { ReplayAdapter } from './replay/replayAdapter.js';
 import { SimulatedAdapter } from './sim/simulatedAdapter.js';
 import {
   APP_ENVS,
+  type AppEnv,
   FEED_FALLBACKS,
   FEED_MODES,
   type Clock,
@@ -58,7 +59,7 @@ export function isPrivateHost(hostname: string): boolean {
 }
 
 /** `https:` always; `http:` in dev, and elsewhere only towards a private host. */
-function checkUrl(url: string, env: FeedEnv, ctx: z.RefinementCtx, label: string): void {
+function checkUrl(url: string, env: AppEnv, ctx: z.RefinementCtx, label: string): void {
   let parsed: URL;
   try {
     parsed = new URL(url);
