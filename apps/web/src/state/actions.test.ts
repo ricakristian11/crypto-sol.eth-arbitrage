@@ -1,17 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Chain } from '@arb/core';
 import {
   LIVE_FEEDS,
+  MODELS,
   PAPER_STATE,
   SIGNALS,
   SOLANA_QUOTES,
   T0,
   TRADE,
+  config,
   health,
   quote,
 } from '../__fixtures__/wire.js';
 import { fixtureStore, jsonResponse, stubFetch } from '../test/helpers.js';
-import { refreshChain, refreshHealth, resetPaper } from './actions.js';
-import { dataSourceFor } from './store.js';
+import { bootstrap, ensureConfig, refreshChain, refreshHealth, resetPaper } from './actions.js';
+import { createStore, dataSourceFor } from './store.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -47,6 +50,69 @@ describe('refreshChain', () => {
       envelope: { type: 'quotes', chain: 'solana', ts: T0 + 3_000, payload: SOLANA_QUOTES },
     });
     expect(store.getState().chains.solana.priceHistory).toHaveLength(3);
+  });
+});
+
+const CHAIN_ROUTES = {
+  '/api/prices': SOLANA_QUOTES,
+  '/api/opportunities': [],
+  '/api/paper/state': PAPER_STATE,
+  '/api/paper/trades': [],
+  '/api/signals': SIGNALS,
+  '/api/patterns': [],
+};
+
+describe('ensureConfig', () => {
+  it('loads a config that failed at bootstrap, follows its chain and loads the models', async () => {
+    // Vite is up before the API in `pnpm dev`: the first /api/config is answered by the proxy.
+    let configRequests = 0;
+    const { calls } = stubFetch({
+      ...CHAIN_ROUTES,
+      '/api/health': health(),
+      '/api/models': MODELS,
+      '/api/config': () => {
+        configRequests += 1;
+        return configRequests === 1
+          ? new Response('proxy error', { status: 500 })
+          : config({ activeChain: 'ethereum' });
+      },
+    });
+    const store = createStore();
+    await bootstrap(store);
+    expect(store.getState().config).toBeNull();
+    expect(store.getState().models).toBeNull();
+    expect(store.getState().errors.map((e) => e.source)).toEqual(['GET /api/config']);
+
+    const socket = { setChain: vi.fn<(chain: Chain) => void>() };
+    const before = calls.length;
+    await ensureConfig(store, socket);
+    const state = store.getState();
+    expect(state.config?.llm.enabled).toBe(true);
+    expect(state.models).toEqual(MODELS);
+    // The server's active chain is applied late, exactly as bootstrap would have applied it.
+    expect(state.chain).toBe('ethereum');
+    expect(socket.setChain).toHaveBeenCalledExactlyOnceWith('ethereum');
+    const later = calls.slice(before).map((c) => c.url);
+    expect(later).toContain('/api/config');
+    expect(later).toContain('/api/models');
+    expect(later).toContain('/api/prices?chain=ethereum');
+
+    // Loaded: nothing more to do.
+    const settled = calls.length;
+    await ensureConfig(store, socket);
+    expect(calls).toHaveLength(settled);
+  });
+
+  it('leaves the state alone and reports the error while the config still fails', async () => {
+    const { calls } = stubFetch({
+      '/api/config': () => new Response('proxy error', { status: 500 }),
+    });
+    const store = createStore();
+    await ensureConfig(store);
+    expect(calls.map((c) => c.url)).toEqual(['/api/config']);
+    expect(store.getState().config).toBeNull();
+    expect(store.getState().chain).toBe('solana');
+    expect(store.getState().errors.map((e) => e.source)).toEqual(['GET /api/config']);
   });
 });
 

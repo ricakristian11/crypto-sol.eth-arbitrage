@@ -512,7 +512,8 @@ one on phones:
 7. **LLM patterns** (dev/beta): mine button with model select, last-run summary (trials, tokens, cost,
    refusal banner), candidate/active/rejected rule cards with pretty-printed rule, score, reason and activate
    toggle; prod shows a "disabled" note.
-   The store (`src/state/store.ts`) is keyed by chain; while the socket is down REST is polled every 5 s, health every 15 s.
+   The store (`src/state/store.ts`) is keyed by chain; while the socket is down REST is polled every 5 s, health every 15 s;
+   a config request that failed at page load is retried every 5 s until it succeeds.
 
 ## 8. Environments
 
