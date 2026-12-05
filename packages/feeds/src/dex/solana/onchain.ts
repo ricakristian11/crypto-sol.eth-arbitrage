@@ -14,7 +14,7 @@ import {
   type VenueQuote,
 } from '@arb/core';
 import { address, type Address } from '@solana/kit';
-import { FeedConfigError, FeedParseError, errorMessage } from '../../errors.js';
+import { FeedConfigError, FeedParseError, FeedTimeoutError, errorMessage } from '../../errors.js';
 import {
   noopLogger,
   systemClock,
@@ -53,6 +53,11 @@ export const DEFAULT_SOLANA_OVERRIDE_MAX_AGE_MS = 15_000;
 /** Public RPC allows 100 requests / 10 s per IP (ARCHITECTURE §3.2); stay well inside it. */
 export const DEFAULT_SOLANA_RPC_RATE_PER_SEC = 5;
 /**
+ * Bound of one RPC attempt. The @solana/kit HTTP transport sets no timeout of its own, so without
+ * this a stalled response holds the tick until Node's 300 s default and nothing is retried.
+ */
+export const DEFAULT_SOLANA_RPC_TIMEOUT_MS = 5_000;
+/**
  * Longest the first tick after start() waits for pool discovery, so a normal boot reads every pool
  * in its first `getMultipleAccounts`. A later tick never waits for discovery while any pool is known.
  */
@@ -67,6 +72,7 @@ export interface SolanaOnchainAdapterOptions {
   feeRefreshMs?: number;
   overrideMaxAgeMs?: number;
   discoveryWaitMs?: number;
+  rpcTimeoutMs?: number;
   jitoTipLamports?: bigint;
   shared?: SolanaDexShared;
   limiter?: RateLimiter;
@@ -130,6 +136,7 @@ export class SolanaOnchainAdapter implements FeedAdapter {
   private readonly feeRefreshMs: number;
   private readonly overrideMaxAgeMs: number;
   private readonly discoveryWaitMs: number;
+  private readonly rpcTimeoutMs: number;
   /** Last good target per venue: a tick quotes from these and never waits for a REST host. */
   private readonly targets = new Map<SolanaOnchainVenue, PoolTarget>();
   /** Last discovery error logged per venue (a negative-cached error repeats on every tick). */
@@ -160,6 +167,8 @@ export class SolanaOnchainAdapter implements FeedAdapter {
     this.feeRefreshMs = options.feeRefreshMs ?? DEFAULT_SOLANA_FEE_REFRESH_MS;
     this.overrideMaxAgeMs = options.overrideMaxAgeMs ?? DEFAULT_SOLANA_OVERRIDE_MAX_AGE_MS;
     this.discoveryWaitMs = options.discoveryWaitMs ?? DEFAULT_SOLANA_DISCOVERY_WAIT_MS;
+    this.rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_SOLANA_RPC_TIMEOUT_MS;
+    if (!(this.rpcTimeoutMs > 0)) throw new FeedConfigError('rpcTimeoutMs must be > 0');
   }
 
   start(sink: FeedSink): Promise<void> {
@@ -213,7 +222,7 @@ export class SolanaOnchainAdapter implements FeedAdapter {
     return withRetry(
       async () => {
         await this.limiter.acquire(signal);
-        return fn(signal);
+        return this.bounded(fn, signal);
       },
       {
         attempts: 3,
@@ -224,6 +233,31 @@ export class SolanaOnchainAdapter implements FeedAdapter {
         signal,
       },
     );
+  }
+
+  /**
+   * One RPC attempt bounded by `rpcTimeoutMs` on the injected clock. The attempt gets its own
+   * AbortController (chained to the adapter's), so a timed-out request is cancelled and the
+   * FeedTimeoutError lets withRetry send the next one instead of waiting on a stalled socket.
+   */
+  private bounded<T>(fn: (signal: AbortSignal) => Promise<T>, outer: AbortSignal): Promise<T> {
+    const attempt = new AbortController();
+    const onOuterAbort = (): void => {
+      attempt.abort();
+    };
+    outer.addEventListener('abort', onOuterAbort, { once: true });
+    return new Promise<T>((resolve, reject) => {
+      const timer = this.clock.setTimeout(() => {
+        attempt.abort();
+        reject(new FeedTimeoutError(`Solana RPC timeout after ${String(this.rpcTimeoutMs)} ms`));
+      }, this.rpcTimeoutMs);
+      fn(attempt.signal)
+        .then(resolve, reject)
+        .finally(() => {
+          this.clock.clearTimeout(timer);
+          outer.removeEventListener('abort', onOuterAbort);
+        });
+    });
   }
 
   /**

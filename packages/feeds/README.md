@@ -28,6 +28,7 @@ Solana pool discovery (`dex/solana/discovery.ts`) is stale-while-revalidate with
 expired entry is served immediately and refreshed in the background, a failed load backs off (30 s,
 doubling to the TTL), and `solana-onchain` resolves its three venues independently and keeps reading
 the pools it already knows, so a slow or failing REST host cannot stall the 1 s on-chain tick.
+Each Solana RPC attempt is bounded at 5 s (`DEFAULT_SOLANA_RPC_TIMEOUT_MS`) and then retried.
 
 ## Fixtures and tests
 
