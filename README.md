@@ -1,5 +1,7 @@
 # crypto-sol.eth-arbitrage
 
+[![CI](https://github.com/ricakristian11/crypto-sol.eth-arbitrage/actions/workflows/ci.yml/badge.svg)](https://github.com/ricakristian11/crypto-sol.eth-arbitrage/actions/workflows/ci.yml)
+
 **Paper-trading arbitrage platform for Solana and Ethereum**, rebuilt from a 2021 college project. It streams
 venue prices (live exchange/DEX feeds or a deterministic simulator), computes fee-aware arbitrage
 opportunities, gates them with a linear-regression signal (prod) or with rules mined by an LLM (dev/beta),
@@ -130,3 +132,8 @@ monorepo, replaces live execution with an honest paper engine, and adds the LLM 
 path were ever needed it would replace exactly two pieces: the exchange frame parsers
 (`packages/feeds/src/cex/*.ts`) and the per-tick opportunity scan (`packages/core/src/arbitrage.ts`); the
 contracts around them (`VenueQuote`, `Opportunity`) would not change.
+
+## Verification and licence
+
+What was tested, how, and what it found (live venues, Docker image, CI, browser suite) is in
+[docs/TEST_REPORT.md](docs/TEST_REPORT.md). Released under the [MIT licence](LICENSE).

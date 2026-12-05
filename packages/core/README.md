@@ -79,6 +79,6 @@ $5 000 base per venue, max quote age 5 s (Solana) / 30 s (Ethereum).
 
 ## Tests
 
-`pnpm --filter @arb/core test` runs 24 files / 146 tests in ≈ 10 s, including property tests (identical quotes ⇒ every
+`pnpm --filter @arb/core test` runs the package's suite in ≈ 10 s (current counts are in `docs/TESTING.md`), including property tests (identical quotes ⇒ every
 opportunity loses), no-look-ahead checks for features and the walk-forward regression, exact bigint accounting for
 the paper engine, wire round-trips for every bigint-bearing type, and a 2-hour end-to-end simulated session.
