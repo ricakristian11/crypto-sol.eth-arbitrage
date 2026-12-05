@@ -29,7 +29,9 @@ pnpm backtest -- --chain solana --seed 42 --minutes 120
 pnpm typecheck && pnpm lint && pnpm format:check
 ```
 
-Live feeds: copy `.env.example` to `.env` and set `FEEDS=live` (exchange, DEX and RPC hosts must be reachable;
+Live feeds: copy `.env.example` to `.env` at the repository root and set `FEEDS=live` (the API reads `.env` in its
+working directory, then the one at the workspace root; variables already set in the shell win, and the boot log
+line names the files it read. Exchange, DEX and RPC hosts must be reachable;
 in dev a venue that stays down is replaced by a badged simulated quote). Claude: set `LLM_PROVIDER=anthropic`
 and `ANTHROPIC_API_KEY` (dev/beta only; `.env.dev.example` is that profile). Every variable: [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md).
 

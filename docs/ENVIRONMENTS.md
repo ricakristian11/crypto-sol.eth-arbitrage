@@ -3,9 +3,14 @@
 All configuration is read from environment variables, validated once at boot with zod
 (`apps/api/src/config.ts`, `ENV_KEYS` lists every variable the API reads; anything else is ignored).
 Invalid or missing values fail fast with one aggregated, readable message. Copy one of the
-`.env.<env>.example` files (or `.env.example`, the keyless dev profile) to `.env` for local runs; the API
-loads it with dotenv. `packages/feeds` and `packages/llm` never read `process.env`: the API builds their
-configs.
+`.env.<env>.example` files (or `.env.example`, the keyless dev profile) to `.env` at the repository root
+for local runs. The API loads `.env` from its working directory first (`apps/api` under `pnpm dev`) and
+then from the workspace root (the directory holding `pnpm-workspace.yaml`, found by walking up); neither
+overrides a variable that is already set, so the shell wins over both files and `apps/api/.env` wins over
+the root file. The `api starting` log line lists what was read as `envFiles` (labels only, `none` when no
+file was found). Relative paths such as the default `DATA_DIR=data` are resolved against the working
+directory, not against the file that set them: `apps/api/data` under `pnpm dev`, `/app/data` in the image.
+`packages/feeds` and `packages/llm` never read `process.env`: the API builds their configs.
 
 ## `APP_ENV` and what it gates
 
