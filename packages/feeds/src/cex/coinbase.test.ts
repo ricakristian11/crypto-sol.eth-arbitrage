@@ -1,7 +1,7 @@
 import { CEX_TAKER_FEE_BPS } from '@arb/core';
 import { describe, expect, it } from 'vitest';
-import { FeedParseError } from '../errors.js';
-import { createFakeClock } from '../testing/fakeClock.js';
+import { FeedParseError, FeedSubscriptionError } from '../errors.js';
+import { createFakeClock, settle } from '../testing/fakeClock.js';
 import { createRecordingSink } from '../testing/fakeSink.js';
 import { createFakeSocketHub } from '../testing/fakeWebSocket.js';
 import {
@@ -61,6 +61,49 @@ describe('createCoinbaseFeed', () => {
     expect(sol?.sellPrice).toBeCloseTo(151.21 * (1 - fee), 9);
     expect(sol?.fee.lpOrTakerBps).toBe(90);
     expect(ethereum.latest('coinbase')?.mid).toBeCloseTo((3011.9 + 3012.05) / 2, 9);
+    await Promise.all([feed.adapterFor('solana').stop(), feed.adapterFor('ethereum').stop()]);
+  });
+
+  it('raises a `type: "error"` frame as a rejected subscription', () => {
+    const parse = (): unknown =>
+      parseCoinbaseMessage('{"type":"error","message":"rate limit exceeded"}');
+    expect(parse).toThrow(FeedSubscriptionError);
+    expect(parse).toThrow('rate limit exceeded');
+    expect(() => parseCoinbaseMessage('{"type":"error"}')).toThrow('no reason given');
+  });
+
+  it('reports a rejected subscription on every chain and reconnects to resubscribe', async () => {
+    const clock = createFakeClock();
+    const hub = createFakeSocketHub();
+    const feed = createCoinbaseFeed({
+      notionalUsd: 1_000,
+      clock,
+      createSocket: hub.factory,
+      random: () => 0.5,
+      backoffBaseMs: 1_000,
+    });
+    const solana = createRecordingSink();
+    const ethereum = createRecordingSink();
+    await feed.adapterFor('solana').start(solana);
+    await feed.adapterFor('ethereum').start(ethereum);
+    hub.current().open();
+    hub.current().serverMessage('{"type":"error","message":"rate limit exceeded"}');
+    for (const sink of [solana, ethereum]) {
+      expect(sink.statuses.at(-1)).toMatchObject({
+        id: 'coinbase',
+        health: 'down',
+        message: 'subscription rejected: rate limit exceeded',
+      });
+    }
+    expect(feed.stats).toMatchObject({ rejections: 1, parseErrors: 0 });
+    expect(hub.current().terminated).toBe(1);
+    await settle(2);
+    clock.advance(500);
+    expect(hub.sockets).toHaveLength(2);
+    hub.current().open();
+    expect(hub.current().sent).toEqual([...coinbaseSubscribeMessages()]);
+    for (const frame of frames) hub.current().serverMessage(frame);
+    expect(solana.latest('coinbase')?.ask).toBe(151.23);
     await Promise.all([feed.adapterFor('solana').stop(), feed.adapterFor('ethereum').stop()]);
   });
 

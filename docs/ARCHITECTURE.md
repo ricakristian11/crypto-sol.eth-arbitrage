@@ -308,7 +308,10 @@ this package never reads `process.env`) into adapters per chain and mode. Adapte
   - All (`util/reconnectingWebSocket.ts`): full-jitter exponential backoff (base 500 ms, cap 30 s, reset after 30 s
     stable), 10 s handshake timeout, 30 s heartbeat watchdog (`terminate()` when silent), 1 MiB `maxPayload`,
     resubscribe on reconnect, host allow-list, parse into `VenueQuote` with core `quoteFromCexTick` (buy at ask,
-    sell at bid, taker fee, top-of-book depth model).
+    sell at bid, taker fee, top-of-book depth model). A refused subscription (Kraken `success: false`, Coinbase
+    `type: "error"`) is never read as an acknowledgement: the affected chains report `down` with
+    `subscription rejected: <exchange text>` and the connection is dropped so the backoff and the resubscribe
+    hook retry it, unless the refusal names one symbol while the other chain still streams on that connection.
   - Taker fee defaults (`CEX_TAKER_FEE_BPS`, bps, base tier, as of Oct 2026): Binance 10, Coinbase (US) 90,
     Kraken 80, shown with a "fees as of 2026-10" note in the dashboard footer. These make most DEX↔CEX spreads
     unprofitable at the base tier, which is realistic and is shown in the breakeven column.

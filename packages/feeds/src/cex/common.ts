@@ -11,7 +11,7 @@ import {
   type FeedStatus,
   type VenueQuote,
 } from '@arb/core';
-import { FeedConfigError, errorMessage } from '../errors.js';
+import { FeedConfigError, FeedSubscriptionError, errorMessage } from '../errors.js';
 import {
   noopLogger,
   systemClock,
@@ -77,7 +77,10 @@ export interface CexProtocol {
   resolveUrl(): Promise<string>;
   /** Frames to send after every (re)connect. */
   subscribeMessages(): readonly string[];
-  /** Decodes one frame; [] for known non-ticker frames, throws FeedParseError for unknown shapes. */
+  /**
+   * Decodes one frame; [] for known non-ticker frames. Throws FeedParseError for unknown shapes and
+   * FeedSubscriptionError when the exchange refused a subscription (never an acknowledgement).
+   */
   parse(text: string): readonly CexTickEvent[];
   socketOptions(): CexSocketOptions;
 }
@@ -88,6 +91,8 @@ export interface CexFeedStats {
   /** Frames or ticks dropped on purpose: unknown symbols, chains nobody listens to, invalid levels. */
   ignored: number;
   parseErrors: number;
+  /** Subscription requests the exchange refused. */
+  rejections: number;
 }
 
 interface MappedStatus {
@@ -119,7 +124,13 @@ function mapWsStatus(event: WsStatusEvent): MappedStatus | null {
  */
 export class CexFeed {
   readonly venue: CexVenueId;
-  readonly stats: CexFeedStats = { frames: 0, quotes: 0, ignored: 0, parseErrors: 0 };
+  readonly stats: CexFeedStats = {
+    frames: 0,
+    quotes: 0,
+    ignored: 0,
+    parseErrors: 0,
+    rejections: 0,
+  };
   private readonly chains: readonly Chain[];
   private readonly logger: Logger;
   private readonly clock: Clock;
@@ -128,6 +139,8 @@ export class CexFeed {
   private readonly basisFactor: number;
   private readonly sinks = new Map<Chain, FeedSink>();
   private readonly lastTs = new Map<Chain, number>();
+  /** Chains whose subscription the exchange refused on the current connection. */
+  private readonly rejected = new Set<Chain>();
   private socket: ReconnectingWebSocket | null = null;
   private starting: Promise<void> | null = null;
   private stopping: Promise<void> | null = null;
@@ -229,6 +242,7 @@ export class CexFeed {
         if (this.socket === socket) this.handleMessage(text);
       },
       onOpen: (ws) => {
+        this.rejected.clear();
         for (const message of this.protocol.subscribeMessages()) ws.send(message);
       },
       onStatus: (event) => {
@@ -245,6 +259,10 @@ export class CexFeed {
     try {
       ticks = this.protocol.parse(text);
     } catch (error) {
+      if (error instanceof FeedSubscriptionError) {
+        this.handleRejection(error);
+        return;
+      }
       this.stats.parseErrors += 1;
       const entry = { venue: this.venue, err: errorMessage(error) };
       if (this.stats.parseErrors === 1) this.logger.warn(entry, 'unparseable exchange frame');
@@ -252,6 +270,30 @@ export class CexFeed {
       return;
     }
     for (const tick of ticks) this.emitTick(tick);
+  }
+
+  /**
+   * The exchange refused a subscription. The socket itself is healthy, so without this the venue
+   * would read `connected` and silently age to `down`. The affected chains are told why, and the
+   * connection is dropped so the reconnect backoff and the resubscribe hook retry the request,
+   * unless the refusal names one symbol and another chain on this connection is still served: a
+   * reconnect would then take the healthy symbol down on every retry.
+   */
+  private handleRejection(error: FeedSubscriptionError): void {
+    this.stats.rejections += 1;
+    const reason = errorMessage(error);
+    const message = `subscription rejected: ${reason}`;
+    const chains = error.chain === undefined ? [...this.sinks.keys()] : [error.chain];
+    for (const chain of chains) {
+      this.rejected.add(chain);
+      this.sinks.get(chain)?.onStatus(this.status(chain, 'down', message));
+    }
+    const allRejected = [...this.sinks.keys()].every((chain) => this.rejected.has(chain));
+    this.logger.warn(
+      { venue: this.venue, chains, reason, reconnecting: allRejected },
+      'exchange rejected the subscription',
+    );
+    if (allRejected) this.socket?.reconnectNow('subscription-rejected');
   }
 
   private emitTick(tick: CexTickEvent): void {
