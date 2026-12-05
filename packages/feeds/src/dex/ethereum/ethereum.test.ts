@@ -49,6 +49,8 @@ interface FakeNode {
   coin2: Address;
   baseFees: bigint[];
   rewards: bigint[][];
+  /** Contracts whose calls revert inside a Multicall3 batch (`success: false`). */
+  reverting: Address[];
 }
 
 /** Uniswap fee tiers are in hundredths of a bp: 500 → 5 bps. */
@@ -71,6 +73,7 @@ function createFakeNode(): FakeNode {
     calls: [],
     rpcCalls: [],
     coin2: WETH_ADDRESS,
+    reverting: [],
     baseFees: Array.from({ length: 11 }, (_, i) => 2_000_000_000n + BigInt(i) * 10_000_000n),
     rewards: Array.from({ length: 10 }, (_, i) => [500_000_000n + BigInt(i % 3) * 100_000_000n]),
     request: ({ method, params }) => {
@@ -100,10 +103,11 @@ function createFakeNode(): FakeNode {
     if (isAddressEqual(to, MULTICALL3_ADDRESS)) {
       const { args } = decodeFunctionData({ abi: multicall3Abi, data });
       const calls = args[0] as readonly { target: Address; callData: Hex }[];
-      const results = calls.map((c) => ({
-        success: true,
-        returnData: dispatch(c.target, c.callData),
-      }));
+      const results = calls.map((c): { success: boolean; returnData: Hex } =>
+        node.reverting.some((address) => isAddressEqual(address, c.target))
+          ? { success: false, returnData: '0x' }
+          : { success: true, returnData: dispatch(c.target, c.callData) },
+      );
       return encodeFunctionResult({
         abi: multicall3Abi,
         functionName: 'aggregate3',
@@ -289,6 +293,72 @@ describe('EthereumDexAdapter', () => {
     expect(sink.quotes.length).toBe(quotesBefore + 4);
     await adapter.stop();
     expect(sink.lastStatus()?.health).toBe('down');
+  });
+
+  it('keeps quoting the other venues when one venue call reverts after boot', async () => {
+    const clock = createFakeClock();
+    const node = createFakeNode();
+    const adapter = new EthereumDexAdapter({
+      client: clientFor(node),
+      notionalUsd: 1_000,
+      pollMs: 12_000,
+      clock,
+      random: () => 0,
+    });
+    const sink = createRecordingSink();
+    await adapter.start(sink);
+    await settle();
+    expect(sink.quotes).toHaveLength(4);
+    // Sushi Router02 getAmountsOut starts reverting; viem reports it for that call only.
+    node.reverting = [SUSHI_ROUTER02_ADDRESS];
+    for (let block = 1; block <= 5; block += 1) {
+      await clock.advanceAsync(12_000, 1_000);
+      await settle();
+      expect(sink.quotes.slice(4 + (block - 1) * 3).map((q) => q.venue)).toEqual([
+        'uniswap-v3-500',
+        'uniswap-v3-3000',
+        'curve-tricrypto',
+      ]);
+      expect(sink.latest('uniswap-v3-500')?.ts).toBe(clock.now());
+    }
+    // The adapter stays live and says which venue is failing; nothing was retried as a whole.
+    expect(sink.lastStatus()).toMatchObject({ id: 'ethereum-dex', health: 'live' });
+    expect(sink.lastStatus()?.message).toContain('sushiswap-v2');
+    expect(sink.statuses.filter((s) => s.health === 'down').map((s) => s.message)).toEqual([
+      'starting',
+    ]);
+    expect(adapter.stats).toMatchObject({ ticks: 6, failures: 0, quotes: 19 });
+    expect(sink.latest('sushiswap-v2')?.ts).toBe(clock.now() - 60_000);
+    node.reverting = [];
+    await clock.advanceAsync(12_000, 1_000);
+    await settle();
+    expect(sink.latest('sushiswap-v2')?.ts).toBe(clock.now());
+    expect(sink.lastStatus()).toMatchObject({ health: 'live', message: 'ok' });
+    await adapter.stop();
+  });
+
+  it('goes down when every venue call fails', async () => {
+    const clock = createFakeClock();
+    const node = createFakeNode();
+    const adapter = new EthereumDexAdapter({
+      client: clientFor(node),
+      notionalUsd: 1_000,
+      venues: ['sushiswap-v2', 'curve-tricrypto'],
+      pollMs: 12_000,
+      clock,
+      random: () => 0,
+    });
+    const sink = createRecordingSink();
+    await adapter.start(sink);
+    await settle();
+    expect(sink.quotes).toHaveLength(2);
+    node.reverting = [SUSHI_ROUTER02_ADDRESS, CURVE_TRICRYPTO_USDC_ADDRESS];
+    await clock.advanceAsync(13_000, 500);
+    await settle();
+    expect(sink.quotes).toHaveLength(2);
+    expect(sink.lastStatus()?.health).toBe('down');
+    expect(adapter.stats.failures).toBe(1);
+    await adapter.stop();
   });
 
   it('reports a provider failure without the RPC URL path, where provider keys live (SECURITY §3.9)', async () => {
