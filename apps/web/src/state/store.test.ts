@@ -65,7 +65,7 @@ describe('applyEnvelope', () => {
     expect(slice.lastTs).toBe(T0);
   });
 
-  it('merges quotes by venue, keeping the newest, and appends price rows', () => {
+  it('keeps the newer quote of a venue that is in the payload and appends price rows', () => {
     let slice = applyEnvelope(emptyChainSlice(), env('quotes', SOLANA_QUOTES));
     const older = quote('raydium', 100, { ts: T0 - 5000 });
     const newer = quote('orca', 186, { ts: T0 + 1000 });
@@ -74,6 +74,24 @@ describe('applyEnvelope', () => {
     expect(slice.quotes.orca?.mid).toBe(186);
     expect(slice.priceHistory).toHaveLength(2);
     expect(slice.priceHistory[1]).toEqual({ ts: T0 + 1000, mids: { raydium: 100, orca: 186 } });
+  });
+
+  it('treats a quotes payload as the complete venue set: a withdrawn venue is removed', () => {
+    // FeedManager withdraws the quote of a down venue, so the next tick simply omits it.
+    let slice = applyEnvelope(emptyChainSlice(), env('quotes', SOLANA_QUOTES));
+    expect(Object.keys(slice.quotes).sort()).toEqual(['binance', 'orca', 'raydium']);
+    const tick = [
+      quote('raydium', 185.3, { ts: T0 + 1000 }),
+      quote('orca', 185.6, { ts: T0 + 1000 }),
+    ];
+    slice = applyEnvelope(slice, env('quotes', tick, 'solana', T0 + 1000));
+    expect(Object.keys(slice.quotes).sort()).toEqual(['orca', 'raydium']);
+    expect(slice.quotes.binance).toBeUndefined();
+    // Every venue down: the payload is empty and so is the table.
+    slice = applyEnvelope(slice, env('quotes', [], 'solana', T0 + 2000));
+    expect(slice.quotes).toEqual({});
+    // The price history keeps what was observed.
+    expect(slice.priceHistory).toHaveLength(2);
   });
 
   it('merges a same-tick quotes envelope into the last price row and drops stale ticks', () => {

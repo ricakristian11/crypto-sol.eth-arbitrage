@@ -15,6 +15,12 @@ simulator, paper engine or `@arb/llm`.
 | Signals (`signals-panel`)       | OOS hit rate / MAE / R² / n tiles, last prediction, coefficient bar chart (`signals-coefficients`)                                                                                                                                                                                               |
 | Patterns (`patterns-panel`)     | dev/beta: `mine-button` + `mine-model`, `mine-run` (trials, tokens, cost), `refusal-banner`, `pattern-card[data-status]` with name, hypothesis, pretty-printed rule (`pattern-rule`), score, `pattern-activate` toggle; prod: `patterns-disabled` note                                           |
 
+A `quotes` payload is the complete venue set of its chain: a venue it omits (the server withdraws the quote of a
+`down` venue) loses its prices at once. As long as the venue still has a feed status it keeps its
+`venue-row-<venueId>` row, marked `data-quote="none"`, with dashes instead of prices and a `venue-health` chip
+(`down` / `stale` / `live`) instead of the source chip; a venue that still quotes shows `venue-health` next to
+its source chip whenever its feed is not `live`.
+
 `simulated-notice` appears at the top of the page when the data source is SIMULATED; `error-banner` lists API
 errors (dismissable). Dark mode follows `prefers-color-scheme`; all colours are CSS tokens in `src/styles.css`.
 

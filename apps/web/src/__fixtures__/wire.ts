@@ -283,6 +283,24 @@ export const FEEDS: FeedStatusWire[] = [
   }),
 ];
 
+/** One per-venue feed status, as FeedManager reports them (`id` is the venue id). */
+export function feed(
+  id: string,
+  kind: FeedStatusWire['kind'],
+  health: FeedStatusWire['health'],
+  overrides: Partial<FeedStatusWire> = {},
+): FeedStatusWire {
+  return FeedStatusWireSchema.parse({
+    id,
+    chain: 'solana',
+    kind,
+    health,
+    source: 'live',
+    lastTs: null,
+    ...overrides,
+  });
+}
+
 export const LIVE_FEEDS: FeedStatusWire[] = [
   FeedStatusWireSchema.parse({
     id: 'binance',

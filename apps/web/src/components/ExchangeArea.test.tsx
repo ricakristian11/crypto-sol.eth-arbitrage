@@ -1,6 +1,13 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { BLOCKED_OPPORTUNITY, OPPORTUNITY, SOLANA_QUOTES, T0 } from '../__fixtures__/wire.js';
+import {
+  BLOCKED_OPPORTUNITY,
+  FEEDS,
+  OPPORTUNITY,
+  SOLANA_QUOTES,
+  T0,
+  feed,
+} from '../__fixtures__/wire.js';
 import { createStore, initialState } from '../state/store.js';
 import { fixtureStore, renderWithStore } from '../test/helpers.js';
 import { ExchangeArea, OpportunityCard, VenueTable } from './ExchangeArea.js';
@@ -28,6 +35,51 @@ describe('VenueTable', () => {
   it('shows an empty state without quotes', () => {
     renderWithStore(<VenueTable chain="ethereum" quotes={[]} now={T0} />);
     expect(screen.getByTestId('venue-table-empty')).toHaveTextContent('ETH/USDC');
+  });
+
+  it('keeps a venue that has a feed status but no quote as a row with its health and no prices', () => {
+    const quotes = SOLANA_QUOTES.filter((q) => q.venue !== 'binance');
+    const feeds = [
+      feed('binance', 'cex', 'down', { lastTs: T0 - 60_000 }),
+      feed('raydium', 'dex', 'live'),
+      feed('orca', 'dex', 'stale'),
+      // Not a venue: the simulator / replay generator never gets a row of its own.
+      ...FEEDS,
+    ];
+    renderWithStore(<VenueTable chain="solana" quotes={quotes} feeds={feeds} now={T0} />);
+    const rows = screen.getAllByTestId(/^venue-row-/);
+    expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual([
+      'venue-row-binance',
+      'venue-row-raydium',
+      'venue-row-orca',
+    ]);
+    const binance = screen.getByTestId('venue-row-binance');
+    expect(binance).toHaveAttribute('data-quote', 'none');
+    expect(within(binance).getByText('Binance')).toBeInTheDocument();
+    expect(within(binance).getByTestId('venue-health')).toHaveTextContent('down');
+    expect(within(binance).queryByTestId('venue-source')).toBeNull();
+    expect(binance).not.toHaveTextContent('$');
+    expect(within(binance).getByTestId('venue-age')).toHaveTextContent('1.0 min');
+    // A venue that still quotes keeps its prices; a health other than live is shown next to them.
+    const orca = screen.getByTestId('venue-row-orca');
+    expect(within(orca).getByTestId('venue-health')).toHaveTextContent('stale');
+    expect(within(orca).getByTestId('venue-source')).toHaveTextContent('simulated');
+    const raydium = screen.getByTestId('venue-row-raydium');
+    expect(within(raydium).queryByTestId('venue-health')).toBeNull();
+    expect(raydium).not.toHaveAttribute('data-quote');
+  });
+
+  it('lists every venue as down instead of the empty state when no venue quotes', () => {
+    const feeds = [feed('binance', 'cex', 'down'), feed('raydium', 'dex', 'down')];
+    renderWithStore(<VenueTable chain="solana" quotes={[]} feeds={feeds} now={T0} />);
+    expect(screen.queryByTestId('venue-table-empty')).toBeNull();
+    expect(screen.getAllByTestId('venue-health').map((c) => c.textContent)).toEqual([
+      'down',
+      'down',
+    ]);
+    expect(
+      within(screen.getByTestId('venue-row-raydium')).getByTestId('venue-age'),
+    ).toHaveTextContent('—');
   });
 });
 
@@ -95,6 +147,40 @@ describe('ExchangeArea', () => {
     expect(cards).toHaveLength(2);
     expect(cards[0]).toHaveAttribute('data-buy', 'raydium');
     expect(cards[1]).toHaveAttribute('data-buy', 'binance');
+  });
+
+  it('turns the row of a withdrawn venue into a priceless "down" row', () => {
+    const store = fixtureStore();
+    renderWithStore(<ExchangeArea />, store);
+    expect(screen.getByTestId('venue-row-binance')).toHaveTextContent('$185.58');
+    const tick = SOLANA_QUOTES.filter((q) => q.venue !== 'binance').map((q) => ({
+      ...q,
+      ts: T0 + 1000,
+    }));
+    act(() => {
+      store.dispatch({
+        type: 'envelope',
+        envelope: {
+          type: 'feed_status',
+          chain: 'solana',
+          ts: T0 + 1000,
+          payload: [
+            feed('binance', 'cex', 'down'),
+            feed('raydium', 'dex', 'live'),
+            feed('orca', 'dex', 'live'),
+          ],
+        },
+      });
+      store.dispatch({
+        type: 'envelope',
+        envelope: { type: 'quotes', chain: 'solana', ts: T0 + 1000, payload: tick },
+      });
+    });
+    const binance = screen.getByTestId('venue-row-binance');
+    expect(binance).not.toHaveTextContent('$');
+    expect(within(binance).getByTestId('venue-health')).toHaveTextContent('down');
+    expect(within(binance).queryByTestId('venue-source')).toBeNull();
+    expect(screen.getByTestId('venue-row-raydium')).toHaveTextContent('$185.48');
   });
 
   it('shows empty states for a chain without data', () => {

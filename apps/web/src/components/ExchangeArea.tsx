@@ -1,10 +1,22 @@
 import { useEffect, useState } from 'react';
 import type { Chain } from '@arb/core';
-import type { OpportunityViewWire, VenueQuoteWire } from '@arb/core/wire';
+import type { FeedStatusWire, OpportunityViewWire, VenueQuoteWire } from '@arb/core/wire';
 import { fmtAge, fmtBps, fmtBpsSigned, fmtUsd, fmtUsdSigned } from '../lib/format.js';
 import { pairLabel, venueKind, venueLabel, venueOrder, venueQuoteAsset } from '../lib/venues.js';
-import { rankedOpportunities, sortedQuotes, useChainSlice, useSelector } from '../state/store.js';
+import {
+  rankedOpportunities,
+  sortedQuotes,
+  useChainSlice,
+  useSelector,
+  venueRows,
+} from '../state/store.js';
+import type { Tone } from './ui.js';
 import { Card, Chip, EmptyState, Kv, sourceTone } from './ui.js';
+
+/** Age of a server timestamp, or null when there is none (rendered as an em dash). */
+function ageMs(now: number, ts: number | null | undefined): number | null {
+  return ts === null || ts === undefined ? null : Math.max(0, now - ts);
+}
 
 /** Re-render once a second so quote ages tick. */
 export function useNow(intervalMs = 1000): number {
@@ -23,11 +35,28 @@ export function useNow(intervalMs = 1000): number {
 interface VenueTableProps {
   chain: Chain;
   quotes: readonly VenueQuoteWire[];
+  /** Feed statuses of the chain: a venue with a status but no quote keeps a row without prices. */
+  feeds?: readonly FeedStatusWire[];
   now: number;
 }
 
-export function VenueTable({ chain, quotes, now }: VenueTableProps) {
-  if (quotes.length === 0) {
+const HEALTH_TONE: Readonly<Record<FeedStatusWire['health'], Tone>> = {
+  live: 'good',
+  stale: 'warning',
+  down: 'critical',
+};
+
+function HealthChip({ feed }: { feed: FeedStatusWire }) {
+  return (
+    <Chip tone={HEALTH_TONE[feed.health]} testId="venue-health" title={feed.message}>
+      {feed.health}
+    </Chip>
+  );
+}
+
+export function VenueTable({ chain, quotes, feeds = [], now }: VenueTableProps) {
+  const rows = venueRows(quotes, feeds, venueOrder);
+  if (rows.length === 0) {
     return (
       <EmptyState testId="venue-table-empty">No quotes yet for {pairLabel(chain)}.</EmptyState>
     );
@@ -65,30 +94,42 @@ export function VenueTable({ chain, quotes, now }: VenueTableProps) {
           </tr>
         </thead>
         <tbody>
-          {quotes.map((q) => (
-            <tr key={q.venue} data-testid={`venue-row-${q.venue}`}>
+          {rows.map(({ venue, quote: q, feed }) => (
+            <tr
+              key={venue}
+              data-testid={`venue-row-${venue}`}
+              data-quote={q === null ? 'none' : undefined}
+            >
               <td>
                 <div className="flex items-center gap-2">
-                  <span className="font-medium">{venueLabel(q.venue)}</span>
+                  <span className="font-medium">{venueLabel(venue)}</span>
                   <span className="text-[10px] font-semibold uppercase text-muted">
-                    {venueKind(q.venue)}
+                    {venueKind(venue)}
                   </span>
                 </div>
               </td>
-              <td className="num">{fmtUsd(q.buyPrice)}</td>
-              <td className="num">{fmtUsd(q.sellPrice)}</td>
-              <td className="num">{fmtBps(q.fee.lpOrTakerBps)}</td>
-              <td className="num">{fmtUsd(q.fee.networkFeeUsd)}</td>
-              <td className="num">{fmtBps(q.fee.impactBps)}</td>
+              <td className="num">{fmtUsd(q?.buyPrice)}</td>
+              <td className="num">{fmtUsd(q?.sellPrice)}</td>
+              <td className="num">{fmtBps(q?.fee.lpOrTakerBps)}</td>
+              <td className="num">{fmtUsd(q?.fee.networkFeeUsd)}</td>
+              <td className="num">{fmtBps(q?.fee.impactBps)}</td>
               <td className="num" data-testid="venue-age">
-                {fmtAge(Math.max(0, now - q.ts))}
+                {fmtAge(ageMs(now, q?.ts ?? feed?.lastTs))}
               </td>
               <td>
-                <Chip tone={sourceTone(q.source)} testId="venue-source">
-                  {q.source}
-                </Chip>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {/* No quote: only the health is shown, never the source of a price that is gone. */}
+                  {q !== null ? (
+                    <Chip tone={sourceTone(q.source)} testId="venue-source">
+                      {q.source}
+                    </Chip>
+                  ) : null}
+                  {feed !== null && (q === null || feed.health !== 'live') ? (
+                    <HealthChip feed={feed} />
+                  ) : null}
+                </div>
               </td>
-              <td className="text-ink-2">{venueQuoteAsset(q.venue)}</td>
+              <td className="text-ink-2">{venueQuoteAsset(venue)}</td>
             </tr>
           ))}
         </tbody>
@@ -252,7 +293,7 @@ export function ExchangeArea() {
       subtitle="Effective buy/sell prices include LP or taker fee and impact; network fees are added per leg. CEX taker fees are base tier as of 2026-10."
       testId="exchange-area"
     >
-      <VenueTable chain={chain} quotes={quotes} now={now} />
+      <VenueTable chain={chain} quotes={quotes} feeds={slice.feeds} now={now} />
       <h3 className="mt-4 mb-2 text-xs font-semibold uppercase tracking-wide text-ink-2">
         Opportunities, ranked by net bps
       </h3>
