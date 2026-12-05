@@ -110,6 +110,19 @@ describe('backtest argument parsing', () => {
   });
 });
 
+describe('coarse ticks', () => {
+  it('runs at one tick per Ethereum block (--tick-ms 12000) and exits 0', () => {
+    // Used to exit 1 with `MoneyError: invalid bid/ask`: the simulator's Euler step diverged above ~6.7 s.
+    const lines: string[] = [];
+    const code = runCli(
+      ['--chain', 'ethereum', '--seed', '42', '--minutes', '10', '--tick-ms', '12000'],
+      { log: (l) => lines.push(l), error: (l) => lines.push(l) },
+    );
+    expect(code).toBe(0);
+    expect(lines.join('\n')).toContain('12000 ms (50 ticks per run)');
+  });
+});
+
 describe('markdownTable', () => {
   it('pads every cell to the column width and writes prettier-style separators', () => {
     const text = markdownTable(

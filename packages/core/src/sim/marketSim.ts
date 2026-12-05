@@ -47,9 +47,20 @@ interface VenueState {
   previous: VenueQuote | null;
 }
 
+/** Longest slice (s) the hidden state is advanced by in one step; see `MarketSimulator.tick`. */
+export const MAX_SIM_STEP_SEC = 1;
+/** Upper bound on the sub-steps of one tick, so a single call stays cheap after any gap. */
+export const MAX_SIM_SUBSTEPS = 3_600;
+
 /**
  * Deterministic market simulator for one chain (ARCHITECTURE §4 "Simulated feed").
  * Same seed and same tick timestamps ⇒ identical quotes.
+ *
+ * The basis and fee processes are advanced with an explicit Euler step, which is only stable while
+ * θ·dt < 2 (dt < 6.7 s for a CEX basis). `tick` therefore advances the state in sub-steps of at most
+ * `MAX_SIM_STEP_SEC`, so any tick spacing (a 12 s or 60 s tick, a suspended process) gives the same
+ * process as 1 s ticks; ticks of at most 1 s take exactly one step, as before. Quotes, stale draws and
+ * the DEX update schedule stay per tick.
  */
 export class MarketSimulator {
   readonly profile: ChainProfile;
@@ -97,13 +108,10 @@ export class MarketSimulator {
   tick(now: number): SimTick {
     if (this.lastTs !== null && now < this.lastTs)
       throw new RangeError('simulator time must not go backwards');
-    const dt = this.lastTs === null ? 0 : (now - this.lastTs) / 1000;
+    const from = this.lastTs ?? now;
+    const dt = (now - from) / 1000;
     this.lastTs = now;
-    this.stepRegime(dt);
-    this.stepFair(dt);
-    for (const v of this.venues) this.stepBasis(v, dt);
-    this.stepDislocations(now, dt);
-    this.stepFee(dt);
+    this.advance(from, now, dt);
     const networkFee = this.feeState(now);
     const dexUpdate = this.dexUpdateDue(now);
     const quotes: VenueQuote[] = [];
@@ -126,6 +134,30 @@ export class MarketSimulator {
         bps: this.currentDislocationBps(d, now),
       })),
     };
+  }
+
+  /** Advances regime, fair price, bases, dislocations and the fee from `from` to `now` (dt seconds). */
+  private advance(from: number, now: number, dt: number): void {
+    let start = from;
+    let span = dt;
+    const maxSpan = MAX_SIM_SUBSTEPS * MAX_SIM_STEP_SEC;
+    if (span > maxSpan) {
+      // Everything except the fair price mean-reverts within seconds to minutes and has forgotten
+      // the start of such a gap; the fair price takes the excess in one (exact) GBM step.
+      this.stepFair(span - maxSpan);
+      start = now - maxSpan * 1000;
+      span = maxSpan;
+    }
+    const steps = Math.max(1, Math.ceil(span / MAX_SIM_STEP_SEC));
+    const slice = span / steps;
+    for (let k = 1; k <= steps; k += 1) {
+      const ts = k === steps ? now : Math.round(start + k * slice * 1000);
+      this.stepRegime(slice);
+      this.stepFair(slice);
+      for (const v of this.venues) this.stepBasis(v, slice);
+      this.stepDislocations(ts, slice);
+      this.stepFee(slice);
+    }
   }
 
   private stepRegime(dt: number): void {

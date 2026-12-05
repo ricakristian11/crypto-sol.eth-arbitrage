@@ -131,6 +131,107 @@ describe('MarketSimulator', () => {
   });
 });
 
+describe('MarketSimulator at coarse ticks (state advances in sub-steps of at most 1 s)', () => {
+  /** Largest |mid / fair − 1| in bps over the quotes priced at this tick (re-emitted ones lag by design). */
+  function maxFreshDeviationBps(t: SimTick): number {
+    let worst = 0;
+    for (const q of t.quotes) {
+      if (q.ts !== t.ts) continue;
+      worst = Math.max(worst, Math.abs(q.mid / t.fairPriceUsd - 1) * 10_000);
+    }
+    return worst;
+  }
+
+  function expectSane(t: SimTick): void {
+    expect(Number.isFinite(t.fairPriceUsd) && t.fairPriceUsd > 0).toBe(true);
+    for (const q of t.quotes) {
+      expect(Number.isFinite(q.mid) && q.mid > 0, `${q.venue} mid`).toBe(true);
+      expect(Number.isFinite(q.buyPrice) && q.buyPrice > q.mid, `${q.venue} buy`).toBe(true);
+      expect(Number.isFinite(q.sellPrice) && q.sellPrice > 0, `${q.venue} sell`).toBe(true);
+      expect(Number.isFinite(q.fee.networkFeeUsd), `${q.venue} fee`).toBe(true);
+    }
+    // basis (a few bps) plus at most a couple of overlapping 80 bps tail dislocations
+    expect(maxFreshDeviationBps(t)).toBeLessThan(150);
+  }
+
+  it.each([5_000, 8_000, 10_000, 12_000, 60_000])(
+    'stays finite and within 150 bps of fair at %i ms ticks on both chains',
+    (tickMs) => {
+      // The explicit-Euler OU step used to oscillate with growing amplitude once θ·dt ≥ 2 (dt > 6.7 s
+      // for a CEX basis) and threw `MoneyError: invalid bid/ask` within a few dozen ticks.
+      for (const chain of CHAINS) {
+        for (const seed of [42, 7]) {
+          const sim = new MarketSimulator(chain, seed);
+          for (let i = 0; i < 400; i += 1) {
+            const t = sim.tick(START + i * tickMs);
+            expect(t.dtSec).toBe(i === 0 ? 0 : tickMs / 1_000);
+            expectSane(t);
+          }
+        }
+      }
+    },
+  );
+
+  it('one long gap (60 s, 1 h, 30 days) in a 1 s run leaves every venue near fair', () => {
+    for (const chain of CHAINS) {
+      for (const gapMs of [60_000, 3_600_000, 30 * 86_400_000]) {
+        const sim = new MarketSimulator(chain, 42);
+        let now = START;
+        for (let i = 0; i < 120; i += 1) {
+          now = START + i * 1_000;
+          expectSane(sim.tick(now));
+        }
+        now += gapMs;
+        const after = sim.tick(now);
+        expect(after.dtSec).toBe(gapMs / 1_000);
+        expectSane(after);
+        for (let i = 1; i <= 60; i += 1) expectSane(sim.tick(now + i * 1_000));
+      }
+    }
+  });
+
+  it('is deterministic at coarse ticks and leaves ticks of at most 1 s bit-identical', () => {
+    for (const chain of CHAINS) {
+      expect(serialize(run(chain, 42, 200, 12_000))).toBe(serialize(run(chain, 42, 200, 12_000)));
+    }
+    // Pinned from the single-step implementation: seed 42 after 600 ticks of 1 s.
+    const pinned: Record<Chain, { fair: number; binanceMid: number }> = {
+      solana: { fair: 151.50119094912074, binanceMid: 151.49900350946166 },
+      ethereum: { fair: 3025.0103883592437, binanceMid: 3024.9667119521396 },
+    };
+    for (const chain of CHAINS) {
+      const last = run(chain, 42, 600).at(-1);
+      expect(last?.fairPriceUsd).toBe(pinned[chain].fair);
+      expect(last?.quotes.find((q) => q.venue === 'binance')?.mid).toBe(pinned[chain].binanceMid);
+    }
+  });
+
+  it('a coarse tick draws its dislocations per sub-step instead of saturating at one per tick', () => {
+    // 1.5 events/min: `chance(rate · dt)` with dt = 60 s is `chance(1.5)`, i.e. exactly one event per
+    // tick, always starting on the tick. Sub-stepped, events start at any second of the minute and
+    // most have decayed below the floor by the time the tick is emitted.
+    const sim = new MarketSimulator('solana', 42);
+    sim.tick(START);
+    const starts = new Set<number>();
+    let ticksWithout = 0;
+    for (let i = 1; i <= 300; i += 1) {
+      const now = START + i * 60_000;
+      const active = sim.tick(now).dislocations;
+      if (active.length === 0) ticksWithout += 1;
+      for (const d of active) {
+        expect(d.startTs).toBeLessThanOrEqual(now);
+        expect(Math.abs(d.bps)).toBeGreaterThanOrEqual(SOLANA_PROFILE.dislocation.floorBps);
+        starts.add(d.startTs);
+      }
+    }
+    expect(starts.size).toBeGreaterThan(50);
+    expect([...starts].filter((ts) => (ts - START) % 60_000 !== 0).length).toBeGreaterThan(
+      starts.size / 2,
+    );
+    expect(ticksWithout).toBeGreaterThan(0);
+  });
+});
+
 describe('venue profiles', () => {
   it('cover every venue of each chain with physically sensible values', () => {
     expect(profileFor('solana')).toBe(SOLANA_PROFILE);

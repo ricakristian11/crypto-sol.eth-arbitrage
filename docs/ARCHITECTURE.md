@@ -307,8 +307,10 @@ this package never reads `process.env`) into adapters per chain and mode. Adapte
   stacks add `eth.drpc.org`); `http:` URLs are allowed in dev only.
 - **Simulated feed** (`simulated`): seeded core `MarketSimulator` on the injected clock (GBM fair price with
   regime-switching volatility, per-venue mean-reverting basis, random dislocation events that decay over seconds,
-  constant-product impact); same seed + same clock ⇒ identical quotes, every quote `source: 'simulated'`. This is
-  what runs in CI and in this sandbox, where exchange hosts are blocked.
+  constant-product impact); same seed + same clock ⇒ identical quotes, every quote `source: 'simulated'`. The
+  hidden state advances in sub-steps of at most 1 s, so any tick spacing (`TICK_INTERVAL_MS` up to 60 s, or a
+  gap after a suspended process) follows the same process as 1 s ticks. This is what runs in CI and in this
+  sandbox, where exchange hosts are blocked.
 - **Replay feed** (`replay`): replays one JSONL file written by `HistoryRecorder` (`REPLAY_FILE`, inside `DATA_DIR`,
   ≤ 512 MiB) at `REPLAY_SPEED`, re-stamping timestamps; every quote `source: 'replay'`.
 - **FeedManager** (`manager.ts`): owns the adapters of one chain, restarts a failed adapter with backoff
