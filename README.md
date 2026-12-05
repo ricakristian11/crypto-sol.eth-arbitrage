@@ -52,8 +52,8 @@ What you will see on the dashboard:
 - **Exchange area**: one row per venue (Binance, Coinbase, Kraken, Raydium, Orca, Meteora, Jupiter on Solana)
   updating every second with buy/sell price, LP or taker fee, network fee, impact, age and source, and ranked
   opportunity cards showing gross spread, every fee line, net USD/bps, breakeven and the gate decision
-  (`lr: pred … bps`, matched patterns). The first paper trade lands after ≈ 9 minutes (the regression needs
-  20 realised samples before it predicts); auto-trade and min net bps are editable in the Paper panel, while the
+  (`lr: pred … bps`, matched patterns). The first paper trade can take ten minutes or more (the regression needs
+  20 realised samples before it predicts, then a dislocation that clears the gate); auto-trade and min net bps are editable in the Paper panel, while the
   notional is fixed to `NOTIONAL_USD` because every venue quote is priced for that size.
 - **Switch**: click `Ethereum` in the header: the venue set becomes Binance, Coinbase, Kraken, Uniswap V3
   0.05 % / 0.30 %, SushiSwap V2, Curve, the price chart and paper ledger follow, nothing restarts

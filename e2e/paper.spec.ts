@@ -1,7 +1,7 @@
 /**
  * Acceptance step 4 (paper figures instead of real money): the paper panel shows equity, PnL and
  * per-venue balances, settings round-trip through `PUT /api/paper/settings`, and the two-step
- * reset clears the ledger. No spec waits for a trade (the first gated trade needs ≈ 9 simulated
+ * reset clears the ledger. No spec waits for a trade (the first gated trade can take ten simulated
  * minutes); the trades table's empty state and the API/UI equity consistency are asserted instead.
  */
 import { expect, test } from '@playwright/test';
