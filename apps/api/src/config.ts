@@ -51,6 +51,7 @@ export const ENV_KEYS = [
   'TICK_INTERVAL_MS',
   'HISTORY_MINUTES',
   'HISTORY_DIR',
+  'HISTORY_RETENTION_DAYS',
   'DATA_DIR',
   'PATTERNS_FILE',
   'WEB_DIST',
@@ -153,6 +154,8 @@ export interface AppConfig {
   /** Absolute data root; HISTORY_DIR, REPLAY_FILE and PATTERNS_FILE must stay inside it. */
   dataDir: string;
   historyDir: string | null;
+  /** Days of recorder files kept in `historyDir`; 0 = keep forever. */
+  historyRetentionDays: number;
   patternsFile: string | null;
   webDist: string | null;
   trustProxy: false | string[];
@@ -216,6 +219,7 @@ function schemaFor(env: AppEnv) {
       .default(120),
     // Unset = derived from DATA_DIR (`<DATA_DIR>/history`, `<DATA_DIR>/patterns.json`); '' = off.
     HISTORY_DIR: z.string().max(4096).optional(),
+    HISTORY_RETENTION_DAYS: int().min(0).max(3_650).default(7),
     DATA_DIR: z.string().min(1).max(4096).default('data'),
     PATTERNS_FILE: z.string().max(4096).optional(),
     WEB_DIST: z.string().min(1).max(4096).optional(),
@@ -496,6 +500,7 @@ export function loadConfig(source: EnvSource, options: LoadConfigOptions = {}): 
     historyLen,
     dataDir,
     historyDir: paths.historyDir,
+    historyRetentionDays: raw.HISTORY_RETENTION_DAYS,
     patternsFile: paths.patternsFile,
     webDist: raw.WEB_DIST === undefined ? null : path.resolve(cwd, raw.WEB_DIST),
     trustProxy: raw.TRUST_PROXY === undefined ? false : splitList(raw.TRUST_PROXY),
@@ -573,6 +578,7 @@ export function bootSummary(config: AppConfig): Record<string, string | number |
     anthropicKeyPresent: config.llm.apiKey !== null,
     jupiterKeyPresent: config.feeds.solana.jupiterApiKey !== undefined,
     historyRecording: config.historyDir !== null,
+    historyRetentionDays: config.historyRetentionDays,
     patternsPersistence: config.patternsFile !== null,
     staticDashboard: config.webDist !== null,
   };
