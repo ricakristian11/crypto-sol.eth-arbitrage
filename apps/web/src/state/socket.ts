@@ -1,8 +1,9 @@
 /**
  * Reconnecting WebSocket client for `/ws` (ARCHITECTURE §6). Sends `{ type: 'hello', chain }` on
  * open, validates every frame with `WsEnvelopeSchema`, and reconnects with full-jitter exponential
- * backoff. Dependency-free; the WebSocket constructor, timers and randomness are injectable so the
- * client is unit-tested without a server.
+ * backoff. A staleness watchdog closes a socket that stops delivering envelopes (see
+ * `staleAfterMs`). Dependency-free; the WebSocket constructor, timers and randomness are injectable
+ * so the client is unit-tested without a server.
  */
 import type { Chain } from '@arb/core';
 import type { WsEnvelope } from '@arb/core/wire';
@@ -23,6 +24,14 @@ export type WebSocketCtor = new (url: string) => WebSocketLike;
 
 export const WS_OPEN = 1;
 
+/** The watchdog waits this many tick intervals of silence before it declares the socket dead. */
+export const STALE_TICKS = 3;
+export const DEFAULT_STALE_AFTER_MS = 15_000;
+/** 3 × the largest configurable `TICK_INTERVAL_MS` (60 s): no healthy stream is silent this long. */
+export const DEFAULT_MAX_STALE_AFTER_MS = 180_000;
+/** Close code (application range) the client uses when it gives up on a silent socket. */
+export const WS_CLOSE_STALE = 4000;
+
 export interface SocketClientOptions {
   url: string;
   getChain: () => Chain;
@@ -35,6 +44,22 @@ export interface SocketClientOptions {
   random?: () => number;
   schedule?: (fn: () => void, ms: number) => unknown;
   cancel?: (handle: unknown) => void;
+  /**
+   * Staleness watchdog. A browser cannot see the server's pings, and a half-open connection
+   * (laptop sleep, network change, a proxy that drops an idle flow without a FIN) produces no
+   * close event for a long time: the status would stay `open`, REST polling would stay off and
+   * every panel would show frozen data. The server sends `quotes` on every tick, so silence is
+   * the signal: when no valid envelope arrives for `STALE_TICKS` tick intervals the socket is
+   * closed and the normal reconnect starts (status `reconnecting`, polling takes over).
+   *
+   * The tick interval is not in the wire contract, so it is learned from the timestamps of
+   * consecutive `quotes` envelopes. The wait is `STALE_TICKS` × that interval, never below
+   * `staleAfterMs` (default 15 s) and never above `maxStaleAfterMs` (default 180 s, which is also
+   * used until two ticks have been seen, so a slow stream is never cut by mistake).
+   * `staleAfterMs: 0` turns the watchdog off.
+   */
+  staleAfterMs?: number;
+  maxStaleAfterMs?: number;
 }
 
 export interface SocketClient {
@@ -70,12 +95,21 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
   const random = options.random ?? Math.random;
   const baseDelayMs = options.baseDelayMs ?? 500;
   const maxDelayMs = options.maxDelayMs ?? 30_000;
+  const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
+  const maxStaleAfterMs = Math.max(
+    staleAfterMs,
+    options.maxStaleAfterMs ?? DEFAULT_MAX_STALE_AFTER_MS,
+  );
 
   let socket: WebSocketLike | null = null;
   let started = false;
   let attempts = 0;
   let invalid = 0;
   let timer: unknown = null;
+  let watchdog: unknown = null;
+  /** Tick interval learned from the `quotes` stream (server time), null until two ticks arrived. */
+  let tickMs: number | null = null;
+  let lastQuotes: { chain: Chain; ts: number } | null = null;
 
   const reportError = (message: string): void => {
     options.onError?.(message);
@@ -98,7 +132,46 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     }, delay);
   };
 
-  const handleMessage = (ev: MessageEvent): void => {
+  const disarmWatchdog = (): void => {
+    if (watchdog !== null) {
+      cancel(watchdog);
+      watchdog = null;
+    }
+  };
+
+  /** (Re)start the silence timer for `ws`; called on open and after every valid envelope. */
+  const armWatchdog = (ws: WebSocketLike): void => {
+    disarmWatchdog();
+    if (staleAfterMs <= 0) return;
+    const wait =
+      tickMs === null
+        ? maxStaleAfterMs
+        : Math.min(maxStaleAfterMs, Math.max(staleAfterMs, STALE_TICKS * tickMs));
+    watchdog = schedule(() => {
+      watchdog = null;
+      if (socket !== ws) return;
+      // Silent for too long: drop it without waiting for a close event that may never come.
+      socket = null;
+      ws.onclose = null;
+      try {
+        ws.close(WS_CLOSE_STALE, 'no data');
+      } catch {
+        // already closed
+      }
+      scheduleReconnect();
+    }, wait);
+  };
+
+  /** Learn the tick interval from two consecutive `quotes` envelopes of the same chain. */
+  const observeCadence = (envelope: WsEnvelope): void => {
+    if (envelope.type !== 'quotes') return;
+    if (lastQuotes?.chain === envelope.chain && envelope.ts > lastQuotes.ts) {
+      tickMs = envelope.ts - lastQuotes.ts;
+    }
+    lastQuotes = { chain: envelope.chain, ts: envelope.ts };
+  };
+
+  const handleMessage = (ws: WebSocketLike, ev: MessageEvent): void => {
     const raw: unknown = ev.data;
     if (typeof raw !== 'string') {
       invalid += 1;
@@ -121,6 +194,8 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     }
     // A valid envelope means the server is alive: start the next backoff from scratch.
     attempts = 0;
+    observeCadence(parsed.data);
+    armWatchdog(ws);
     options.onEnvelope(parsed.data);
   };
 
@@ -137,11 +212,14 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     socket = ws;
     ws.onopen = () => {
       if (socket !== ws) return;
+      // The gap to the previous connection's last tick says nothing about the cadence.
+      lastQuotes = null;
+      armWatchdog(ws);
       options.onStatus('open');
       sendHello();
     };
     ws.onmessage = (ev) => {
-      if (socket === ws) handleMessage(ev);
+      if (socket === ws) handleMessage(ws, ev);
     };
     ws.onerror = () => {
       // The close event that follows drives the reconnect; nothing to do here.
@@ -149,6 +227,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     ws.onclose = () => {
       if (socket !== ws) return;
       socket = null;
+      disarmWatchdog();
       if (started) scheduleReconnect();
     };
   };
@@ -162,6 +241,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     },
     stop: () => {
       started = false;
+      disarmWatchdog();
       if (timer !== null) {
         cancel(timer);
         timer = null;

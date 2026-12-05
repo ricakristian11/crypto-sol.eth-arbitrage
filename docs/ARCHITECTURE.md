@@ -514,6 +514,8 @@ one on phones:
    toggle; prod shows a "disabled" note.
    The store (`src/state/store.ts`) is keyed by chain; while the socket is down REST is polled every 5 s, health every 15 s;
    a config request that failed at page load is retried every 5 s until it succeeds.
+   The socket client also treats silence as a failure: no valid envelope for 3 tick intervals (at least 15 s, at
+   most 180 s) closes the socket and reconnects, so a half-open connection falls back to polling.
 
 ## 8. Environments
 
