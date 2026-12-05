@@ -60,6 +60,15 @@ a `snapshot` envelope and then streams `{ type, chain, ts, payload }` with `type
 (once per tick) `| trade | paper_state | feed_status | signals | patterns | chain_changed`, all
 validated against `WsEnvelopeSchema` in tests. A client without a chain follows the active chain.
 
+## Shutdown
+
+`SIGTERM`/`SIGINT` run `app.close()` (`src/shutdown.ts`). Its `preClose` hooks close the hub (1001 to
+every client, `terminate()` after 1 s) and stop the orchestrator, so the recorder's queued appends and
+the last `patterns.json` save are awaited before, and independently of, the HTTP drain. In-flight
+requests then get 3 s (`HTTP_DRAIN_GRACE_MS`); a mining call still waiting on the provider is cut off
+and its late result is dropped. The process exits 0. A close that has not finished after 10 s stops
+the state once more (bounded to 2 s), logs `shutdown timed out` and exits 1.
+
 ## How prod differs
 
 `APP_ENV=prod` never imports `@arb/llm` (dynamic import behind `config.llmEnabled`, asserted by a

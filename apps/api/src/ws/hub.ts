@@ -479,7 +479,9 @@ export class Hub {
 /**
  * Registers `@fastify/websocket` and the `/ws` route. The hub closes its sockets in a `preClose`
  * hook: Fastify closes the HTTP server before the `onClose` hooks run, and that close waits for
- * every upgraded connection to end.
+ * every upgraded connection to end. Every upgraded socket is covered: clients get 1001 and the
+ * shutdown grace, sockets already closed for cause or refused at a cap keep their own deadline,
+ * and one that is upgraded while the server is closing is refused with a deadline as well.
  */
 export async function registerHub(app: FastifyInstance, options: HubOptions): Promise<Hub> {
   const hub = new Hub(options);

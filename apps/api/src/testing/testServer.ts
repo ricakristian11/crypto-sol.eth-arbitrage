@@ -40,11 +40,19 @@ export function testConfig(env: Record<string, string> = {}): AppConfig {
   return loadConfig({ ...TEST_ENV, ...env });
 }
 
-export async function createTestServer(env: Record<string, string> = {}): Promise<TestServer> {
+export interface TestServerOptions {
+  /** Replaces the `@arb/llm` loader (e.g. to wrap the miner around a slow provider). */
+  loadLlm?: LlmLoader;
+}
+
+export async function createTestServer(
+  env: Record<string, string> = {},
+  options: TestServerOptions = {},
+): Promise<TestServer> {
   const config = testConfig(env);
   const clock = createFakeClock();
   const logger = silentLogger();
-  const loadLlm = vi.fn(() => import('@arb/llm'));
+  const loadLlm = vi.fn<LlmLoader>(options.loadLlm ?? (() => import('@arb/llm')));
   const app = await buildServer(config, { logger, clock, loadLlm, random: () => 0.5 });
   await app.ready();
   return {

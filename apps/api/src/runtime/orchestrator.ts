@@ -84,6 +84,7 @@ export class Orchestrator {
   private selectedModel: string | null = null;
   private mineTimer: TimerHandle | null = null;
   private started = false;
+  private stopping: Promise<void> | null = null;
   private startedAt = 0;
   private mineRuns = 0;
 
@@ -198,15 +199,37 @@ export class Orchestrator {
     );
   }
 
-  async stop(): Promise<void> {
-    if (!this.started) return;
+  /**
+   * Stops the timers and feeds, then waits for the recorder's queued appends and the pattern
+   * registry's last save. Safe to call from several places at shutdown: concurrent callers share
+   * one run and all of them resolve only once the state is flushed.
+   */
+  stop(): Promise<void> {
+    if (this.stopping !== null) return this.stopping;
+    if (!this.started) return Promise.resolve();
     this.started = false;
+    this.stopping = this.stopNow().finally(() => {
+      this.stopping = null;
+    });
+    return this.stopping;
+  }
+
+  private async stopNow(): Promise<void> {
     if (this.mineTimer !== null) {
       this.clock.clearInterval(this.mineTimer);
       this.mineTimer = null;
     }
     for (const chain of CHAINS) this.runtimes[chain].stop();
-    await Promise.all(CHAINS.map((chain) => this.feeds[chain].stop()));
+    // A feed that fails to stop must not keep the recorder and the registry from being flushed.
+    const stopped = await Promise.allSettled(CHAINS.map((chain) => this.feeds[chain].stop()));
+    stopped.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        this.logger.warn(
+          { chain: CHAINS[index], err: errorMessage(result.reason) },
+          'feed manager did not stop cleanly',
+        );
+      }
+    });
     if (this.retention !== null) await this.retention.stop();
     if (this.recorder !== null) await this.recorder.close();
     await this.patterns.flush();
@@ -298,6 +321,11 @@ export class Orchestrator {
       result = await miner.mine(digest, requested === undefined ? {} : { model: requested });
     } catch (error) {
       throw this.mapLlmError(llm, error);
+    }
+    // The provider can answer long after `stop()` flushed the registry: drop the result then,
+    // a save started now would not be awaited by anyone.
+    if (!this.started) {
+      throw new HttpError(503, 'shutting_down', 'the server is shutting down');
     }
     this.mineRuns += 1;
     const evaluated = result.rules.length + result.rejected.length + result.dropped;

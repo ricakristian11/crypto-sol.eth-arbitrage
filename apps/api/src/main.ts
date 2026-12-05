@@ -7,6 +7,7 @@ import { ConfigError, bootSummary, loadConfig } from './config.js';
 import { loadEnvFiles, type EnvFileLabel } from './envFiles.js';
 import { createLogger } from './logger.js';
 import { buildServer } from './server.js';
+import { createShutdown } from './shutdown.js';
 
 let config;
 let envFiles: EnvFileLabel[];
@@ -23,34 +24,13 @@ logger.info(bootSummary(config, envFiles), 'api starting');
 
 const app = await buildServer(config, { logger });
 
-const SHUTDOWN_TIMEOUT_MS = 10_000;
-let shuttingDown = false;
-const shutdown = (signal: string): void => {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  logger.info({ signal }, 'shutting down');
-  const timer = setTimeout(() => {
-    logger.error({}, 'shutdown timed out; exiting');
-    process.exit(1);
-  }, SHUTDOWN_TIMEOUT_MS);
-  timer.unref();
-  const exit = (code: number): void => {
-    // The dev logger writes through a worker (pino-pretty): flush before exiting or lines are lost.
-    logger.flush(() => {
-      process.exit(code);
-    });
-  };
-  app
-    .close()
-    .then(() => {
-      logger.info({}, 'shutdown complete');
-      exit(0);
-    })
-    .catch((error: unknown) => {
-      logger.error({ err: error }, 'shutdown failed');
-      exit(1);
-    });
-};
+const shutdown = createShutdown({
+  app,
+  logger,
+  exit: (code) => {
+    process.exit(code);
+  },
+});
 process.on('SIGTERM', () => {
   shutdown('SIGTERM');
 });

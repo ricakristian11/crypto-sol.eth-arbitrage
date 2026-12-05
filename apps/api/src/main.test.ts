@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HealthWireSchema, PublicConfigWireSchema, type HealthWire } from '@arb/core';
 import { afterEach, describe, expect, it } from 'vitest';
+import { closeCodeOf, rawConnect, until, type RawPeer } from './testing/rawWs.js';
 
 const API_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRET = 'jup-secret-never-logged';
@@ -89,7 +90,9 @@ function startApi(cwd: string, entry: string, env: NodeJS.ProcessEnv): ApiProces
 }
 
 let tempRoot: string | null = null;
+const rawPeers: RawPeer[] = [];
 afterEach(() => {
+  for (const peer of rawPeers.splice(0)) peer.socket.destroy();
   if (tempRoot !== null) rmSync(tempRoot, { recursive: true, force: true });
   tempRoot = null;
 });
@@ -170,5 +173,49 @@ describe('main.ts', () => {
     expect(await api.exit).toBe(0);
     expect(api.output()).toContain('.env (workspace root)');
     expect(api.output()).not.toContain(SECRET);
+  }, 40_000);
+
+  it('exits 0 on SIGTERM while WebSocket peers ignore their close frames', async () => {
+    const port = await freePort();
+    const api = startApi(API_DIR, 'src/main.ts', {
+      ...process.env,
+      APP_ENV: 'dev',
+      FEEDS: 'simulated',
+      LLM_PROVIDER: 'mock',
+      PORT: String(port),
+      SIM_SEED: '7',
+      HISTORY_DIR: '',
+      PATTERNS_FILE: '',
+      LOG_LEVEL: 'info',
+      WS_MAX_CONNECTIONS: '2',
+    });
+    let signalledAt: number;
+    try {
+      await waitForHealth(
+        `http://127.0.0.1:${String(port)}/api/health`,
+        () => !api.exited(),
+        20_000,
+      );
+      const url = `ws://127.0.0.1:${String(port)}`;
+      // One accepted peer, one closed for invalid JSON, one refused by the global cap: none of
+      // them ever answers a close frame or hangs up.
+      const accepted = await rawConnect(url);
+      const abused = await rawConnect(url);
+      rawPeers.push(accepted, abused);
+      abused.sendText('{not json');
+      await until(() => closeCodeOf(abused.received()) !== null, 'the abuse close frame');
+      const refused = await rawConnect(url);
+      rawPeers.push(refused);
+      await until(() => closeCodeOf(refused.received()) !== null, 'the refusal');
+    } finally {
+      signalledAt = Date.now();
+      api.stop();
+    }
+    expect(await api.exit).toBe(0);
+    // Well inside main's 10 s last-resort timeout: the hub's 1 s grace bounds every socket.
+    expect(Date.now() - signalledAt).toBeLessThan(5_000);
+    expect(api.output()).toContain('orchestrator stopped');
+    expect(api.output()).toContain('shutdown complete');
+    expect(api.output()).not.toContain('shutdown timed out');
   }, 40_000);
 });
