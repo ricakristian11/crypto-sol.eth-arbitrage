@@ -31,18 +31,19 @@ allow-list below, structured outputs, refusal handling, cost meter.
 
 ## Models (allow-list, dev/beta; `packages/llm/src/models.ts`, prices as of 2026-10, USD per MTok input / output / cache read)
 
-| id                                                                                                           | tier   | price              | server fallback | notes                                                                                                       |
-| ------------------------------------------------------------------------------------------------------------ | ------ | ------------------ | --------------- | ----------------------------------------------------------------------------------------------------------- |
-| `claude-opus-5-5`                                                                                            | opus   | 4 / 20 / 0.20      | yes             | **default**; adaptive thinking, default effort `medium`, so the miner sets `LLM_EFFORT` (`high`) explicitly |
-| `claude-sonnet-5-5`                                                                                          | sonnet | 2 / 10 / 0.20      | yes             | faster, cheaper                                                                                             |
-| `claude-haiku-5-5`                                                                                           | haiku  | 0.10 / 0.50 / 0.01 | **no**          | cheapest, good for frequent re-mining; prices for prompts ≤ 100K tokens; a refusal stays refused            |
-| `claude-fable-5-1`                                                                                           | fable  | 10 / 50 / 0.25     | yes             | most capable, opt-in; thinking always on; organisation with 30-day data retention required                  |
-| `claude-opus-5`                                                                                              | opus   | 5 / 25 / 0.50      | yes             | previous generation, kept for comparison                                                                    |
-| `claude-sonnet-5`                                                                                            | sonnet | 2 / 10 / 0.20      | no              | previous generation, kept for comparison                                                                    |
-| Cache writes are billed at 1.25× the input price. Keep the table in sync with the Anthropic pricing page and |
-| `docs/agents/llm-pattern-miner.md`. The model is chosen at boot (`LLM_MODEL`), per session                   |
-| (`PUT /api/models/selected`, dashboard picker) or per run (`POST /api/patterns/mine { model }`); anything    |
-| outside the allow-list is 400 `unknown_model`.                                                               |
+| id                  | tier   | price              | server fallback | notes                                                                                                       |
+| ------------------- | ------ | ------------------ | --------------- | ----------------------------------------------------------------------------------------------------------- |
+| `claude-opus-5-5`   | opus   | 4 / 20 / 0.20      | yes             | **default**; adaptive thinking, default effort `medium`, so the miner sets `LLM_EFFORT` (`high`) explicitly |
+| `claude-sonnet-5-5` | sonnet | 2 / 10 / 0.20      | yes             | faster, cheaper                                                                                             |
+| `claude-haiku-5-5`  | haiku  | 0.10 / 0.50 / 0.01 | **no**          | cheapest, good for frequent re-mining; prices for prompts ≤ 100K tokens; a refusal stays refused            |
+| `claude-fable-5-1`  | fable  | 10 / 50 / 0.25     | yes             | most capable, opt-in; thinking always on; organisation with 30-day data retention required                  |
+| `claude-opus-5`     | opus   | 5 / 25 / 0.50      | yes             | previous generation, kept for comparison                                                                    |
+| `claude-sonnet-5`   | sonnet | 2 / 10 / 0.20      | no              | previous generation, kept for comparison                                                                    |
+
+Cache writes are billed at 1.25× the input price. Keep the table in sync with the Anthropic pricing page and
+`docs/agents/llm-pattern-miner.md`. The model is chosen at boot (`LLM_MODEL`), per session
+(`PUT /api/models/selected`, dashboard picker) or per run (`POST /api/patterns/mine { model }`); anything
+outside the allow-list is 400 `unknown_model`.
 
 ## Honest evaluation (why the bar is high)
 
