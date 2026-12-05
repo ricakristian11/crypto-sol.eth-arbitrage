@@ -140,7 +140,7 @@ The later full-code scan verifies each item against `packages/feeds`, `packages/
 - [x] Every body and query is validated with zod (`safeParse`, `.strict()`), 400 on failure with the zod issue list only. (apps/api/src/routes/validate.ts, `.strict()` schemas in every route module)
 - [x] Unknown routes return JSON 404; wrong methods return 405 with `Allow`; the global error handler logs the full error server-side and returns `{ error: { code, message } }` without stack traces or internal paths (`NODE_ENV=production` already suppresses Fastify's default stack, but set the handler explicitly). (apps/api/src/server.ts `setNotFoundHandler`/`setErrorHandler`)
 - [x] `trustProxy` is set to the ALB/VPC CIDR, not `true`. (apps/api/src/config.ts `TRUST_PROXY` (CIDR list or false))
-- [x] `PUT /api/paper/settings` bounds: `notionalUsd` ∈ [1, 1e6], `minNetBps` ∈ [0, 1e4]; `GET /api/paper/trades?limit=` capped (≤ 1000). (apps/api/src/routes/paper.ts `SettingsBodySchema`, `MAX_TRADES_LIMIT`)
+- [x] `PUT /api/paper/settings` bounds: `notionalUsd` ∈ [1, 1e6], `minNetBps` ∈ [0, 1e3] (the wire schema caps it at 1 000; the dashboard form enforces the same range); `GET /api/paper/trades?limit=` capped (≤ 1000). (apps/api/src/routes/paper.ts `SettingsBodySchema`, `MAX_TRADES_LIMIT`)
 - [x] Request logging excludes headers (`authorization`, cookies) and bodies. (apps/api/src/logger.ts `req` serializer, server.ts onResponse hook)
 
 ### 3.5 Rule DSL and LLM output

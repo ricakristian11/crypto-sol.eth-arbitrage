@@ -49,6 +49,10 @@ export const TRADE_STATUS_TONE: Readonly<Record<PaperTradeWire['status'], Tone>>
 
 const TRADES_SHOWN = 50;
 
+/** Range `PUT /api/paper/settings` accepts for `minNetBps` (SECURITY §3.4). */
+const MIN_NET_BPS_MIN = 0;
+const MIN_NET_BPS_MAX = 1000;
+
 export function PaperStats({ state }: { state: PaperStateWire }) {
   const m = state.metrics;
   // The tone follows the displayed figure: a PnL that rounds to $0.00 is neutral, not red or green.
@@ -342,9 +346,16 @@ export function SettingsForm({ chain, settings }: SettingsFormProps) {
 
   const submit = (e: FormEvent): void => {
     e.preventDefault();
+    // `Number('')` is 0, and a number input reports '' for anything it cannot parse: a blank field
+    // must be refused, not saved as a 0 bps hurdle.
+    if (minNetBps.trim() === '') {
+      setIssue('Enter a min net bps value between 0 and 1000.');
+      return;
+    }
     const m = Number(minNetBps);
-    if (!Number.isFinite(m) || m < -1000 || m > 1000) {
-      setIssue('Min net bps must be between -1000 and 1000.');
+    // Same range as PUT /api/paper/settings (wire maximum 1000, API minimum 0).
+    if (!Number.isFinite(m) || m < MIN_NET_BPS_MIN || m > MIN_NET_BPS_MAX) {
+      setIssue('Min net bps must be between 0 and 1000.');
       return;
     }
     setIssue(null);
@@ -376,8 +387,8 @@ export function SettingsForm({ chain, settings }: SettingsFormProps) {
             className="input"
             type="number"
             inputMode="decimal"
-            min={-1000}
-            max={1000}
+            min={MIN_NET_BPS_MIN}
+            max={MIN_NET_BPS_MAX}
             step="any"
             value={minNetBps}
             data-testid="settings-min-net-bps"
