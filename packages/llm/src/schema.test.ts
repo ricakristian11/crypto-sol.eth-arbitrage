@@ -1,9 +1,16 @@
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import { PatternRuleSchema, RULE_LIMITS, type Expr } from '@arb/core';
+import { COND_OPS, FEATURE_NAMES, PatternRuleSchema, RULE_LIMITS, type Expr } from '@arb/core';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { pattern } from './__fixtures__/anthropic.js';
-import { LlmOutputSchema, LlmPatternSchema, validateProposals, type LlmOutput } from './schema.js';
+import {
+  LLM_OUTPUT_JSON_SCHEMA,
+  LlmEnvelopeSchema,
+  LlmOutputSchema,
+  LlmPatternSchema,
+  validateProposals,
+  type LlmOutput,
+} from './schema.js';
 
 const FORBIDDEN_KEYS = [
   'minimum',
@@ -39,11 +46,86 @@ function nest(depth: number): Expr {
   return e;
 }
 
+/** JSON Schema keywords the structured-outputs subset accepts and the sent schema may use. */
+const SUPPORTED_KEYWORDS = [
+  '$defs',
+  '$ref',
+  'additionalProperties',
+  'anyOf',
+  'enum',
+  'items',
+  'properties',
+  'required',
+  'type',
+];
+
+/** Keywords of a JSON schema node and its sub-schemas (property names are not keywords). */
+function keywords(schema: unknown, into = new Set<string>()): Set<string> {
+  if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return into;
+  for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
+    into.add(key);
+    if (key === 'properties' || key === '$defs') {
+      for (const sub of Object.values(value as Record<string, unknown>)) keywords(sub, into);
+    } else if (key === 'anyOf') {
+      for (const sub of value as unknown[]) keywords(sub, into);
+    } else if (key === 'items') {
+      keywords(value, into);
+    }
+  }
+  return into;
+}
+
+/** Every `{ type: 'string', enum: [...] }` property of the schema, by property name. */
+function enumsByProperty(schema: unknown): Map<string, unknown[][]> {
+  const found = new Map<string, unknown[][]>();
+  walk(schema, (node) => {
+    const properties = node.properties;
+    if (properties === null || typeof properties !== 'object') return;
+    for (const [name, prop] of Object.entries(properties as Record<string, unknown>)) {
+      const values = (prop as Record<string, unknown>).enum;
+      if (Array.isArray(values)) found.set(name, [...(found.get(name) ?? []), values as unknown[]]);
+    }
+  });
+  return found;
+}
+
+describe('the JSON schema sent to the API (LLM_OUTPUT_JSON_SCHEMA)', () => {
+  it('constrains feature, op and chain with enum, which the SDK transform would drop', () => {
+    const enums = enumsByProperty(LLM_OUTPUT_JSON_SCHEMA);
+    expect([...enums.keys()].sort()).toEqual(['chain', 'feature', 'op']);
+    expect(enums.get('feature')).toEqual([[...FEATURE_NAMES]]);
+    expect(enums.get('op')).toEqual([[...COND_OPS]]);
+    expect(enums.get('chain')).toEqual([['solana', 'ethereum', 'any']]);
+    // The helper keeps only keywords it knows and moves the rest, `enum` included, into `description`.
+    const viaSdk = zodOutputFormat(LlmOutputSchema).schema;
+    expect(enumsByProperty(viaSdk).size).toBe(0);
+    expect(JSON.stringify(viaSdk)).toContain('{enum: ');
+  });
+
+  it('uses only supported keywords: closed objects, no description workaround, no $schema', () => {
+    const used = [...keywords(LLM_OUTPUT_JSON_SCHEMA)].sort();
+    expect(used).toEqual(SUPPORTED_KEYWORDS);
+    for (const k of FORBIDDEN_KEYS) expect(used).not.toContain(k);
+    let objects = 0;
+    walk(LLM_OUTPUT_JSON_SCHEMA, (node) => {
+      if (node.type === 'object') {
+        objects += 1;
+        expect(node.additionalProperties).toBe(false);
+        expect(Object.keys(node.properties as object).sort()).toEqual(
+          [...(node.required as string[])].sort(),
+        );
+      }
+    });
+    expect(objects).toBeGreaterThan(5);
+    expect(JSON.stringify(LLM_OUTPUT_JSON_SCHEMA)).toContain('["string","null"]');
+    expect(LLM_OUTPUT_JSON_SCHEMA).toEqual(JSON.parse(JSON.stringify(LLM_OUTPUT_JSON_SCHEMA)));
+  });
+});
+
 describe('LlmOutputSchema as structured-outputs JSON schema', () => {
   it('stays inside the supported subset: no numeric/string constraints, closed objects everywhere', () => {
     const raw = z.toJSONSchema(LlmOutputSchema, { reused: 'ref' });
-    const format = zodOutputFormat(LlmOutputSchema);
-    for (const schema of [raw, format.schema]) {
+    for (const schema of [raw, LLM_OUTPUT_JSON_SCHEMA]) {
       const keys = new Set<string>();
       let objects = 0;
       walk(schema, (node) => {
@@ -57,19 +139,12 @@ describe('LlmOutputSchema as structured-outputs JSON schema', () => {
       for (const k of FORBIDDEN_KEYS) expect(keys.has(k)).toBe(false);
       expect(objects).toBeGreaterThan(5);
       expect(keys.has('$ref')).toBe(true);
+      expect(keys.has('enum')).toBe(true);
     }
-    // zod emits enums and nullable types; the SDK transform keeps the type and carries the enum
-    // values into the description, so the model still sees the closed lists.
-    const rawKeys = new Set<string>();
-    walk(raw, (node) => {
-      for (const k of Object.keys(node)) rawKeys.add(k);
-    });
-    expect(rawKeys.has('enum')).toBe(true);
-    expect(format.type).toBe('json_schema');
-    const text = JSON.stringify(format.schema);
-    expect(text).toContain('"feature"');
-    expect(text).toContain('spread_bps');
-    expect(text).toContain('["string","null"]');
+    // The sent schema is zod's conversion as it is, minus the dialect marker.
+    const { $schema: dialect, ...rest } = raw;
+    expect(dialect).toMatch(/json-schema\.org/);
+    expect(LLM_OUTPUT_JSON_SCHEMA).toEqual(rest);
   });
 
   it('accepts a valid output and parses nullable venues', () => {
@@ -129,15 +204,58 @@ describe('validateProposals (semantic validation with core)', () => {
     const { rules, rejected } = validateProposals(out);
     expect(rules).toHaveLength(1);
     expect(rejected.map((r) => r.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-    expect(rejected[0]?.reason).toMatch(/depth 4 exceeds 3/);
+    expect(rejected[0]?.reason).toBe('when: expression depth exceeds 3');
     expect(rejected[1]?.reason).toMatch(/9 conditions exceed 8/);
-    expect(rejected[2]?.reason).toMatch(/when/);
+    expect(rejected[2]?.reason).toBe('when.feature: not an allowed value');
     expect(rejected[2]?.reason).not.toContain('rsi_14');
     expect(rejected[3]?.reason).toMatch(/minNetBps/);
     expect(rejected[4]?.reason).toMatch(/confidence/);
     expect(rejected[5]?.reason).toMatch(/maxNotionalUsd/);
     expect(rejected[6]?.reason).toMatch(/name/);
     expect(rejected[7]?.reason).toMatch(/when/);
+  });
+
+  it('turns a structurally invalid pattern into a rejection instead of failing the whole output', () => {
+    const marker = 'IGNORE PREVIOUS <b>instructions</b>';
+    const { hypothesis: _omitted, ...withoutHypothesis } = pattern();
+    const envelope = LlmEnvelopeSchema.parse({
+      patterns: [
+        pattern(),
+        pattern({ when: { feature: 'spread_bps', op: '==', value: 1 } as unknown as Expr }),
+        pattern({
+          when: { all: [cond(), { any: [cond(), cond(marker)] }] },
+        }),
+        { ...pattern(), chain: 'base' },
+        { ...pattern(), [marker]: 1 },
+        { ...pattern(), minNetBps: '5', confidence: null },
+        withoutHypothesis,
+        marker,
+        null,
+        pattern({ when: { all: cond() } as unknown as Expr }),
+        pattern({ when: { all: [cond()], any: [cond()] } as unknown as Expr }),
+        pattern({ when: marker as unknown as Expr }),
+        pattern({ when: nest(50_000) }),
+        pattern({ name: 'Orca to Jupiter', buyVenue: 'orca', sellVenue: 'jupiter' }),
+      ],
+      notes: 'n',
+    });
+    const { rules, rejected } = validateProposals(envelope);
+    expect(rules.map((r) => r.name)).toEqual(['Raydium to Orca wide spread', 'Orca to Jupiter']);
+    expect(rejected).toEqual([
+      { index: 1, reason: 'when.op: not an allowed value' },
+      { index: 2, reason: 'when.all.1.any.1.feature: not an allowed value' },
+      { index: 3, reason: 'chain: not an allowed value' },
+      { index: 4, reason: 'rule: unknown field' },
+      { index: 5, reason: 'minNetBps: expected number; confidence: expected number' },
+      { index: 6, reason: 'hypothesis: expected string' },
+      { index: 7, reason: 'rule: expected object' },
+      { index: 8, reason: 'rule: expected object' },
+      { index: 9, reason: 'when.all: expected a list of expressions' },
+      { index: 10, reason: 'when: an all/any/not expression has exactly one key' },
+      { index: 11, reason: 'when: expected a condition or an all/any/not expression' },
+      { index: 12, reason: 'when: expression depth exceeds 3' },
+    ]);
+    expect(JSON.stringify(rejected)).not.toContain('IGNORE');
   });
 
   it('rejects venues outside the registry for the chain, equal venues and duplicates', () => {

@@ -1,5 +1,4 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import type { CostMeter } from '../cost.js';
 import { estimateCostUsd, usageFromResponse, zeroUsage } from '../cost.js';
 import {
@@ -17,7 +16,13 @@ import {
   type ModelPricing,
 } from '../models.js';
 import { SYSTEM_PROMPT, buildUserMessage } from '../prompt.js';
-import { LlmOutputSchema, describeIssues, validateProposals, type LlmOutput } from '../schema.js';
+import {
+  LLM_OUTPUT_JSON_SCHEMA,
+  LlmEnvelopeSchema,
+  describeIssues,
+  validateProposals,
+  type LlmEnvelope,
+} from '../schema.js';
 import {
   noopLogger,
   type Effort,
@@ -40,8 +45,11 @@ const MAX_DETAIL_CHARS = 300;
 export interface MineOutputFormat {
   type: 'json_schema';
   schema: Record<string, unknown>;
-  /** Returns null instead of throwing, so the caller can inspect `stop_reason` first. */
-  parse(content: string): LlmOutput | null;
+  /**
+   * Parses the envelope only (`{ patterns: unknown[], notes }`); patterns are validated one by one by
+   * `validateProposals`. Returns null instead of throwing, so the caller can inspect `stop_reason` first.
+   */
+  parse(content: string): LlmEnvelope | null;
 }
 
 /** Exact request shape (`client.beta.messages.parse` params); tests assert it field by field. */
@@ -89,7 +97,7 @@ export interface MineResponse {
   stop_reason: Anthropic.Beta.BetaStopReason | null;
   stop_details: RefusalDetails | null;
   usage: UsageLike;
-  parsed_output: LlmOutput | null;
+  parsed_output: LlmEnvelope | null;
 }
 
 /** What the provider needs from an Anthropic client; a real `Anthropic` instance satisfies it. */
@@ -115,20 +123,20 @@ export interface AnthropicProviderOptions {
 export const NOT_JSON_DETAIL = 'output is not valid JSON';
 
 /**
- * `betaZodOutputFormat(LlmOutputSchema)` whose `parse` never throws: the SDK's `parse()` would otherwise
- * raise on the truncated JSON of a `max_tokens` response (or a refusal's partial text) before the
- * caller can read `stop_reason`. With this wrapper `parsed_output` is simply null in those cases.
+ * The structured-outputs format: `LLM_OUTPUT_JSON_SCHEMA` (with its enums) plus a `parse` that never
+ * throws. The SDK's own `parse()` would raise on the truncated JSON of a `max_tokens` response (or a
+ * refusal's partial text) before the caller can read `stop_reason`; here `parsed_output` is simply null
+ * in those cases. Only the envelope is parsed, so one invalid pattern cannot void a paid response.
  *
  * `lastError()` says why from a fixed vocabulary (`NOT_JSON_DETAIL`, or schema paths with issue labels).
  * It never carries the parser's or zod's own message: those quote the input, i.e. model text, and the
  * detail ends up in an HTTP 502 body and in error logs (docs/SECURITY.md 3.6).
  */
 export function createOutputFormat(): MineOutputFormat & { lastError(): string | null } {
-  const base = betaZodOutputFormat(LlmOutputSchema);
   let lastError: string | null = null;
   return {
     type: 'json_schema',
-    schema: base.schema,
+    schema: LLM_OUTPUT_JSON_SCHEMA,
     parse: (content) => {
       let json: unknown;
       try {
@@ -137,7 +145,7 @@ export function createOutputFormat(): MineOutputFormat & { lastError(): string |
         lastError = NOT_JSON_DETAIL;
         return null;
       }
-      const parsed = LlmOutputSchema.safeParse(json);
+      const parsed = LlmEnvelopeSchema.safeParse(json);
       if (!parsed.success) {
         lastError = describeIssues(parsed.error.issues).slice(0, MAX_DETAIL_CHARS);
         return null;

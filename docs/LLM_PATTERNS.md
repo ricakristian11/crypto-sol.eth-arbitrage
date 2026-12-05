@@ -16,15 +16,18 @@ allow-list below, structured outputs, refusal handling, cost meter.
    - a stable system prompt (`prompt.ts`, built only from in-repo constants: feature list, rule limits, venue
      registry; cached with `cache_control: { type: 'ephemeral' }`) describing the rule DSL and the closed feature list;
    - the digest as the user message (`buildUserMessage`, 6 significant digits);
-   - `output_config: { format, effort }` where `format` is `betaZodOutputFormat(LlmOutputSchema)` (structured
-     outputs) wrapped so that `parse` returns `null` instead of throwing; adaptive thinking (no `thinking` block is
-     sent; Fable rejects explicit configs);
+   - `output_config: { format, effort }` where `format` is `{ type: 'json_schema', schema, parse }` (structured
+     outputs): `schema` is `LLM_OUTPUT_JSON_SCHEMA`, zod's JSON schema of `LlmOutputSchema` with the feature,
+     operator and chain `enum`s (the SDK's `zodOutputFormat` would move them into `description`), and `parse`
+     reads the envelope `{ patterns, notes }` and returns `null` instead of throwing; adaptive thinking (no
+     `thinking` block is sent; Fable rejects explicit configs);
    - `max_tokens: 16000`; `fallbacks: 'default'` with beta header `server-side-fallback-2026-07-01` only for
      models whose `supportsServerFallback` is true;
    - `stop_reason` checked before any content is read.
-3. Each returned rule is validated (`LlmOutputSchema`, then core `PatternRuleProposalSchema` + `normalizeRule`:
-   bounds, feature enum, depth ≤ 3, ≤ 8 conditions, ≤ 8 entries per `all`/`any`, venue ids from the registry,
-   de-duplication, server-assigned content-hash id). Failures land in `rejected[] { index, reason }`; valid rules
+3. Each returned rule is validated on its own (`LlmPatternSchema`: closed objects, feature / operator / chain
+   enums, depth ≤ 3; then core `PatternRuleProposalSchema` + `normalizeRule`: bounds, ≤ 8 conditions, ≤ 8 entries
+   per `all`/`any`, venue ids from the registry, de-duplication, server-assigned content-hash id). A failure,
+   structural ones included, lands in `rejected[] { index, reason }` and the other rules are kept; valid rules
    beyond `maxRulesPerRun` (5) are `dropped`. The API (`runtime/patternRegistry.ts`) stores each rule, backtests
    it execution-aware on the chain's realised snapshots and re-scores every 30 ticks. Activation requires
    `n ≥ LLM_MIN_SAMPLES` and positive average net bps; manual deactivation sticks.
@@ -63,8 +66,9 @@ search-aware evaluation _none_ of the LLM-proposed strategies survived, while a 
 
 - The LLM never calls tools and never executes; it only returns rules. The system prompt never contains
   timestamps, ids or configuration (prompt caching and SECURITY §3.6).
-- Feature names are a closed enum (`FEATURE_NAMES`); unknown names fail validation; the output JSON schema has
-  `additionalProperties: false` everywhere.
+- Feature names are a closed enum (`FEATURE_NAMES`), sent as `enum` in the output JSON schema and re-checked
+  per rule after the response; unknown names fail validation; the schema has `additionalProperties: false`
+  everywhere.
 - `LLM_DAILY_BUDGET_USD` caps spend: the projected worst case (prompt + `max_tokens` at list price) is checked
   before the call (`BudgetExceededError` → 429 `budget_exceeded`) and the actual usage is recorded after,
   cache reads priced separately. With server-side fallbacks the top-level `usage` covers only the attempt that
