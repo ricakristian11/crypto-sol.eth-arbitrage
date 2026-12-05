@@ -58,12 +58,12 @@ Trade ids are `chain-000001…`, so a run is fully reproducible from its seed.
 
 ## Tuned defaults (paper/config.ts, sim/venueProfiles.ts)
 
-|                                                                | Solana                                         | Ethereum                                    |
-| -------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------- |
-| latency                                                        | 600 ms                                         | 12 000 ms (one block)                       |
-| fill failure base / slope / cap                                | 0.25 / 0.01 per bps / 0.55                     | 0.40 / 0.015 per bps / 0.80                 |
-| 2 h at 1 s ticks, 6 seeds, $1 000, minNetBps 5, lr threshold 2 | 150–253 trades, win rate 0.51–0.57, +$87…+$178 | 26–49 trades, win rate 0.00–0.16, −$37…−$78 |
-| seed 42 (the session test's reference run)                     | 165 trades, win rate 0.57, +$124               | 40 trades, win rate 0.15, −$52              |
+|                                                                | Solana                                          | Ethereum                                    |
+| -------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------- |
+| latency                                                        | 600 ms                                          | 12 000 ms (one block)                       |
+| fill failure base / slope / cap                                | 0.25 / 0.01 per bps / 0.55                      | 0.40 / 0.015 per bps / 0.80                 |
+| 2 h at 1 s ticks, 6 seeds, $1 000, minNetBps 5, lr threshold 2 | 169–357 trades, win rate 0.51–0.57, +$110…+$233 | 10–61 trades, win rate 0.03–0.20, −$15…−$75 |
+| seed 42 (the session test's reference run)                     | 165 trades, win rate 0.57, +$124                | 40 trades, win rate 0.15, −$52              |
 
 Solana's realised failure rate (0.38–0.47) sits at the optimistic end of the 40–60 % of bot transactions that
 fail there, which is what the 50–65 % win-rate band of ARCHITECTURE §3.5 requires: filled Solana trades win
