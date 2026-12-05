@@ -1,5 +1,4 @@
 import {
-  CHAINS,
   COND_OPS,
   FEATURE_NAMES,
   PatternRuleProposalSchema,
@@ -163,13 +162,19 @@ function capIssue(when: Expr): string | null {
   return null;
 }
 
-function venueIssue(rule: PatternRuleProposal): string | null {
-  const chains: readonly Chain[] = rule.chain === 'any' ? CHAINS : [rule.chain];
-  const known = (id: string): boolean => chains.some((chain) => findVenue(chain, id) !== undefined);
+/** A rule for the other chain can never match the mined chain's snapshots: reject it up front. */
+function chainIssue(rule: PatternRuleProposal, digestChain: Chain): string | null {
+  if (rule.chain === 'any' || rule.chain === digestChain) return null;
+  return `chain: rule targets '${rule.chain}' but the digest is '${digestChain}'`;
+}
+
+/** Named venues must exist on the digest's chain, also for a rule whose chain is 'any'. */
+function venueIssue(rule: PatternRuleProposal, digestChain: Chain): string | null {
+  const known = (id: string): boolean => findVenue(digestChain, id) !== undefined;
   if (rule.buyVenue !== undefined && !known(rule.buyVenue))
-    return `buyVenue is not a venue id on chain '${rule.chain}'`;
+    return `buyVenue is not a venue id on chain '${digestChain}'`;
   if (rule.sellVenue !== undefined && !known(rule.sellVenue))
-    return `sellVenue is not a venue id on chain '${rule.chain}'`;
+    return `sellVenue is not a venue id on chain '${digestChain}'`;
   if (rule.buyVenue !== undefined && rule.buyVenue === rule.sellVenue)
     return 'buyVenue and sellVenue must differ';
   return null;
@@ -224,10 +229,12 @@ function structuralReason(raw: unknown, issues: readonly z.core.$ZodIssue[]): st
  * Validates the patterns of a parsed envelope one by one, so that a single bad pattern becomes a
  * `rejected` entry instead of failing the run: first the structure (`LlmPatternSchema`: closed objects,
  * feature / operator / chain enums, depth <= 3), then the semantics with the core proposal schema
- * (bounds, <= 8 conditions, string lengths), venue ids from the registry, and content de-duplication.
+ * (bounds, <= 8 conditions, string lengths), the chain (`digestChain` or 'any': the registry stores the
+ * rules under the mined chain, where a rule for the other chain would be dead weight), venue ids of
+ * that chain from the registry, and content de-duplication.
  * Reasons never echo model text (docs/SECURITY.md 3.6); they name the field and the rule.
  */
-export function validateProposals(output: LlmEnvelope): ValidatedProposals {
+export function validateProposals(output: LlmEnvelope, digestChain: Chain): ValidatedProposals {
   const rules: PatternRule[] = [];
   const rejected: RejectedProposal[] = [];
   const seen = new Map<string, number>();
@@ -248,9 +255,10 @@ export function validateProposals(output: LlmEnvelope): ValidatedProposals {
       rejected.push({ index, reason: issueText(parsed.error.issues) });
       return;
     }
-    const venueProblem = venueIssue(parsed.data);
-    if (venueProblem !== null) {
-      rejected.push({ index, reason: venueProblem });
+    const scopeProblem =
+      chainIssue(parsed.data, digestChain) ?? venueIssue(parsed.data, digestChain);
+    if (scopeProblem !== null) {
+      rejected.push({ index, reason: scopeProblem });
       return;
     }
     let rule: PatternRule;

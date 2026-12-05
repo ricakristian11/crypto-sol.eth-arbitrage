@@ -407,7 +407,7 @@ export function createAnthropicProvider(options: AnthropicProviderOptions): Mini
           costUsd,
         );
       }
-      const { rules, rejected } = validateProposals(response.parsed_output);
+      const { rules, rejected } = validateProposals(response.parsed_output, request.digest.chain);
       return {
         ...base,
         rules,

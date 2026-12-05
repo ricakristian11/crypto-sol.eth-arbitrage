@@ -13,9 +13,11 @@ Files: `packages/llm/src/{models.ts,prompt.ts,schema.ts,miner.ts,cost.ts,types.t
   `RULE_BOUNDS`, venue registry) so it is byte-identical across runs and cacheable. Never put timestamps, ids or
   configuration in it. `buildUserMessage(digest)` is the only volatile part; `parseDigest` validates the digest.
 - **Schema** (`schema.ts`): `LlmOutputSchema` for `output_config.format`, a closed, unrolled (depth ≤ 3) subset
-  of the core rule schema with `additionalProperties: false`; `validateProposals` then applies core
-  `PatternRuleProposalSchema` + `normalizeRule` (depth ≤ 3, ≤ 8 conditions, ≤ 8 branching, feature enum, numeric
-  bounds, venue ids). Changing a rule field means changing core first (`rules/schema.ts`, `RULE_LIMITS`), then
+  of the core rule schema with `additionalProperties: false`, sent as `LLM_OUTPUT_JSON_SCHEMA` (keeps `enum`).
+  The response is parsed as an envelope; `validateProposals(output, digestChain)` then checks each pattern on
+  its own with `LlmPatternSchema` and core `PatternRuleProposalSchema` + `normalizeRule` (depth ≤ 3, ≤ 8
+  conditions, ≤ 8 branching, feature enum, numeric bounds, chain = digest chain or `any`, venue ids of that
+  chain). Changing a rule field means changing core first (`rules/schema.ts`, `RULE_LIMITS`), then
   `schema.ts`, `prompt.ts` (`RULE_BOUNDS`, kept in sync by `prompt.test.ts`), `apps/web/src/lib/rulePretty.ts`.
 - **Call** (`providers/anthropic.ts`): `buildRequestParams` is the exact request (`client.beta.messages.parse`):
   `max_tokens` 16 000, cached system prompt, `output_config: { format, effort }`, `fallbacks: 'default'` + its

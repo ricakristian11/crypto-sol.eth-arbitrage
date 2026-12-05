@@ -77,6 +77,7 @@ export function buildSystemPrompt(): string {
     '3. Fewer rules beat more: prefer one to three well-supported rules and never pad the list.',
     '4. Return an empty patterns list, with a short note why, when nothing is defensible (for example too few samples or no pair with positive net).',
     '5. Use only the listed feature names, operators and venue ids, and respect every bound. Do not add fields and do not write code.',
+    "6. Set chain to the digest's chain or 'any', and name only venues of the digest's chain: a rule for the other chain is rejected because it can never match this chain's data.",
     '',
     '## Output',
     'Return exactly one JSON object matching the provided schema: {"patterns": [...], "notes": "..."}. notes is one or two sentences on what you looked at and why you proposed or withheld rules.',

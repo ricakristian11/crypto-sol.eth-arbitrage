@@ -46,7 +46,8 @@ error type and request id only: never the key, headers or request body.
 - The response's envelope (`LlmEnvelopeSchema`: `{ patterns: unknown[], notes }`) is parsed first; then
   `validateProposals` checks every pattern on its own: structure with `LlmPatternSchema` (enums, closed
   objects, depth ≤ 3), semantics with core's `PatternRuleProposalSchema` + `normalizeRule` (bounds, ≤ 8
-  conditions, venue ids from the registry, de-duplication). Any failure is one entry in
+  conditions), scope (`validateProposals(output, digestChain)`: `chain` is the digest's chain or `any`,
+  named venues exist on the digest's chain) and de-duplication. Any failure is one entry in
   `rejected: [{ index, reason }]` and the other rules survive; reasons never echo model text. Ids are
   assigned server-side.
 - Stable system prompt built only from core constants (features, limits, venue registry); the user message

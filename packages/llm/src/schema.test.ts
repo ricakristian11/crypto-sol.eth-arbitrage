@@ -172,10 +172,16 @@ describe('LlmOutputSchema as structured-outputs JSON schema', () => {
 
 describe('validateProposals (semantic validation with core)', () => {
   it('normalises valid proposals, assigns server-side ids and keeps order', () => {
-    const { rules, rejected } = validateProposals({
-      patterns: [pattern(), pattern({ name: '  Second  rule ', buyVenue: null, sellVenue: null })],
-      notes: '',
-    });
+    const { rules, rejected } = validateProposals(
+      {
+        patterns: [
+          pattern(),
+          pattern({ name: '  Second  rule ', buyVenue: null, sellVenue: null }),
+        ],
+        notes: '',
+      },
+      'solana',
+    );
     expect(rejected).toEqual([]);
     expect(rules).toHaveLength(2);
     expect(rules[0]?.id).toMatch(/^rule_[0-9a-f]{8}$/);
@@ -201,7 +207,7 @@ describe('validateProposals (semantic validation with core)', () => {
       ],
       notes: '',
     };
-    const { rules, rejected } = validateProposals(out);
+    const { rules, rejected } = validateProposals(out, 'solana');
     expect(rules).toHaveLength(1);
     expect(rejected.map((r) => r.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(rejected[0]?.reason).toBe('when: expression depth exceeds 3');
@@ -239,7 +245,7 @@ describe('validateProposals (semantic validation with core)', () => {
       ],
       notes: 'n',
     });
-    const { rules, rejected } = validateProposals(envelope);
+    const { rules, rejected } = validateProposals(envelope, 'solana');
     expect(rules.map((r) => r.name)).toEqual(['Raydium to Orca wide spread', 'Orca to Jupiter']);
     expect(rejected).toEqual([
       { index: 1, reason: 'when.op: not an allowed value' },
@@ -259,24 +265,50 @@ describe('validateProposals (semantic validation with core)', () => {
   });
 
   it('rejects venues outside the registry for the chain, equal venues and duplicates', () => {
-    const { rules, rejected } = validateProposals({
-      patterns: [
-        pattern({ buyVenue: 'uniswap-v3-500' }),
-        pattern({ chain: 'ethereum', sellVenue: 'orca', buyVenue: 'binance' }),
-        pattern({ buyVenue: 'orca', sellVenue: 'orca' }),
-        pattern({ chain: 'any', buyVenue: 'binance', sellVenue: 'uniswap-v3-500' }),
-        pattern({ buyVenue: 'kraken<script>', sellVenue: null }),
-        pattern(),
-        pattern({ name: 'Raydium   to Orca wide spread' }),
-      ],
-      notes: '',
-    });
+    const { rules, rejected } = validateProposals(
+      {
+        patterns: [
+          pattern({ buyVenue: 'uniswap-v3-500' }),
+          pattern({ buyVenue: 'orca', sellVenue: 'orca' }),
+          pattern({ chain: 'any', buyVenue: 'binance', sellVenue: 'orca' }),
+          pattern({ buyVenue: 'kraken<script>', sellVenue: null }),
+          pattern(),
+          pattern({ name: 'Raydium   to Orca wide spread' }),
+        ],
+        notes: '',
+      },
+      'solana',
+    );
     expect(rules).toHaveLength(2);
-    expect(rejected.map((r) => r.index)).toEqual([0, 1, 2, 4, 6]);
+    expect(rules.map((r) => r.chain)).toEqual(['any', 'solana']);
+    expect(rejected.map((r) => r.index)).toEqual([0, 1, 3, 5]);
     expect(rejected[0]?.reason).toBe("buyVenue is not a venue id on chain 'solana'");
-    expect(rejected[1]?.reason).toBe("sellVenue is not a venue id on chain 'ethereum'");
-    expect(rejected[2]?.reason).toBe('buyVenue and sellVenue must differ');
-    expect(rejected[3]?.reason).not.toContain('<script>');
-    expect(rejected[4]?.reason).toBe('duplicate of proposal 5');
+    expect(rejected[1]?.reason).toBe('buyVenue and sellVenue must differ');
+    expect(rejected[2]?.reason).not.toContain('<script>');
+    expect(rejected[3]?.reason).toBe('duplicate of proposal 4');
+  });
+
+  it('rejects rules for the other chain: they could never match the mined chain', () => {
+    const patterns = [
+      // a well-formed Ethereum rule proposed while mining the Solana digest
+      pattern({ chain: 'ethereum', buyVenue: 'binance', sellVenue: 'uniswap-v3-500' }),
+      pattern({ chain: 'ethereum', buyVenue: null, sellVenue: null }),
+      // chain 'any' is fine, but a named venue must exist on the digest's chain
+      pattern({ chain: 'any', buyVenue: 'binance', sellVenue: 'uniswap-v3-500' }),
+      pattern({ chain: 'any', buyVenue: null, sellVenue: null }),
+      pattern(),
+    ];
+    const onSolana = validateProposals({ patterns, notes: '' }, 'solana');
+    expect(onSolana.rules.map((r) => r.chain)).toEqual(['any', 'solana']);
+    expect(onSolana.rejected).toEqual([
+      { index: 0, reason: "chain: rule targets 'ethereum' but the digest is 'solana'" },
+      { index: 1, reason: "chain: rule targets 'ethereum' but the digest is 'solana'" },
+      { index: 2, reason: "sellVenue is not a venue id on chain 'solana'" },
+    ]);
+    const onEthereum = validateProposals({ patterns, notes: '' }, 'ethereum');
+    expect(onEthereum.rules.map((r) => r.chain)).toEqual(['ethereum', 'ethereum', 'any', 'any']);
+    expect(onEthereum.rejected).toEqual([
+      { index: 4, reason: "chain: rule targets 'solana' but the digest is 'ethereum'" },
+    ]);
   });
 });

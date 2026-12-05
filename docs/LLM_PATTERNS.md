@@ -26,7 +26,9 @@ allow-list below, structured outputs, refusal handling, cost meter.
    - `stop_reason` checked before any content is read.
 3. Each returned rule is validated on its own (`LlmPatternSchema`: closed objects, feature / operator / chain
    enums, depth ≤ 3; then core `PatternRuleProposalSchema` + `normalizeRule`: bounds, ≤ 8 conditions, ≤ 8 entries
-   per `all`/`any`, venue ids from the registry, de-duplication, server-assigned content-hash id). A failure,
+   per `all`/`any`; `chain` must be the digest's chain or `any` and named venues must exist on the digest's
+   chain, because a rule for the other chain could never match the chain it is stored under; de-duplication,
+   server-assigned content-hash id). A failure,
    structural ones included, lands in `rejected[] { index, reason }` and the other rules are kept; valid rules
    beyond `maxRulesPerRun` (5) are `dropped`. The API (`runtime/patternRegistry.ts`) stores each rule, backtests
    it execution-aware on the chain's realised snapshots and re-scores every 30 ticks. Activation requires
