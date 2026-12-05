@@ -78,12 +78,24 @@ export function fitRidge(x: Matrix, y: Vector, lambda: number): RidgeModel {
   return { coefficients, intercept, means, stds, lambda, n };
 }
 
-export function predict(model: RidgeModel, features: readonly number[]): number {
+/**
+ * Prediction for one feature row. With `clampSigma`, each standardised input is limited to
+ * ±clampSigma before it is weighted: a linear model has no business extrapolating hundreds of sigma
+ * outside the window it was fitted on (a near-constant column that suddenly jumps would otherwise
+ * decide the whole prediction).
+ */
+export function predict(
+  model: RidgeModel,
+  features: readonly number[],
+  clampSigma: number = Number.POSITIVE_INFINITY,
+): number {
   if (features.length !== model.coefficients.length)
     throw new RangeError('predict: wrong feature count');
+  if (!(clampSigma > 0)) throw new RangeError('predict: clampSigma must be > 0');
   let s = model.intercept;
   for (let j = 0; j < features.length; j += 1) {
-    s += at(model.coefficients, j) * ((at(features, j) - at(model.means, j)) / at(model.stds, j));
+    const z = (at(features, j) - at(model.means, j)) / at(model.stds, j);
+    s += at(model.coefficients, j) * Math.min(clampSigma, Math.max(-clampSigma, z));
   }
   return s;
 }

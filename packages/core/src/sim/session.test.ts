@@ -224,6 +224,38 @@ describe('end-to-end simulated session (simulator → opportunities → history 
   );
 
   it(
+    'walk-forward across 00:00 UTC: predictions stay within the range of the targets',
+    () => {
+      // The default start is 22:13:20 UTC, so a 2 h session crosses midnight at tick 6 400. With
+      // hour_utc as a linear input the standardised hour jumped hundreds of sigma there: predictions
+      // reached 1 021 bps (targets never exceed ≈ 135 bps) and the session's OOS R² was −1.30.
+      const midnight = Date.UTC(2023, 10, 15);
+      expect(DEFAULT_SESSION_START_TS).toBeLessThan(midnight);
+      expect(DEFAULT_SESSION_START_TS + (TWO_HOURS - 1) * 1_000).toBeGreaterThan(midnight);
+      const r = runSimulatedSession({ chain: 'ethereum', seed: 123, ticks: TWO_HOURS });
+      const absMean = (from: number, to: number): number => {
+        const xs = r.snapshots
+          .filter((s) => s.ts >= from && s.ts < to)
+          .map((s) => Math.abs(s.features.lr_pred_bps));
+        expect(xs.length).toBeGreaterThan(20);
+        return xs.reduce((a, b) => a + b, 0) / xs.length;
+      };
+      const maxTarget = Math.max(...r.snapshots.map((s) => Math.abs(s.realizedNetBps ?? 0)));
+      const maxPred = Math.max(...r.snapshots.map((s) => Math.abs(s.features.lr_pred_bps)));
+      expect(maxTarget).toBeGreaterThan(50);
+      expect(maxPred).toBeLessThanOrEqual(maxTarget * 1.25);
+      const before = absMean(midnight - 180_000, midnight);
+      const after = absMean(midnight, midnight + 180_000);
+      expect(after).toBeLessThan(before * 2);
+      expect(r.signal.r2).toBeGreaterThan(0);
+      expect(r.coefficients?.hour_utc).toBe(0);
+      for (const t of r.trades)
+        expect(Math.abs(t.gate.lrPredBps ?? 0)).toBeLessThanOrEqual(maxTarget * 1.25);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
     'runs at coarse ticks (5 s, 12 s, 60 s) without throwing, with a finite state and bounded opportunities',
     () => {
       // Used to throw `MoneyError: invalid bid/ask` once the simulator's Euler step went unstable.

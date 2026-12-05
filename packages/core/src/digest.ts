@@ -1,6 +1,6 @@
 import { DEFAULT_MAX_QUOTE_AGE_MS, findOpportunities } from './arbitrage.js';
 import type { FeatureName } from './features/names.js';
-import { FEATURE_NAMES, REGRESSION_FEATURES } from './features/names.js';
+import { FEATURE_NAMES, RULE_FEATURES } from './features/names.js';
 import type { History } from './history.js';
 import type { SignalMetrics } from './regression/walkForward.js';
 import type { Chain, ExecutionClass, PaperTrade } from './types.js';
@@ -197,7 +197,7 @@ export function buildDigest(input: DigestInput): MarketDigest {
       recent,
     },
     signal,
-    features: [...REGRESSION_FEATURES],
+    features: [...RULE_FEATURES],
   };
   return MarketDigestSchema.parse(digest);
 }

@@ -156,6 +156,9 @@ describe('buildDigest', () => {
     });
     expect(d.signal).toBeNull();
     expect(d.features).not.toContain('lr_pred_bps');
+    // the miner may still condition on the hour although the regression no longer takes it as an input
+    expect(d.features).toContain('hour_utc');
+    expect(d.features).toHaveLength(FEATURE_NAMES.length - 1);
     expect(d.minNetBps).toBe(60);
   });
 

@@ -216,6 +216,9 @@ gate: { lrPredBps, patternIds }, ts, settledTs }`; ids are `<chain>-000001…`, 
 `FeatureVector` is computed per venue pair from the rolling history:
 `spread_bps, net_bps, spread_z_20, spread_mean_5, mid_ret_1, mid_ret_5, vol_20, gas_bps, hour_utc,
 secs_since_last_opp, quote_age_ms, lr_pred_bps`. Feature names are a closed `enum` so the LLM cannot invent one.
+Rules may reference any of them; the regression takes all but `lr_pred_bps` (its own output) and `hour_utc`
+(a rule feature only: it wraps at 00:00 UTC, which a linear model fitted on a window of minutes cannot use).
+`spread_z_20` is 0 when the 20-sample spread is constant.
 
 ### 3.7 Rule DSL (what the LLM produces)
 
@@ -353,10 +356,12 @@ the trade (`gate: { lrPredBps, patternIds }`).
 ### 5.1 Ridge regression (packages/core/src/regression)
 
 Closed-form ridge `β = (XᵀX + λI)⁻¹Xᵀy` on standardised features (`REGRESSION_FEATURES` = all features except
-`lr_pred_bps`), target = realised net bps after latency. Walk-forward (`RidgeSignal`): every sample is scored
-out-of-sample before it is stored, then the model refits every `refitEvery` samples on the trailing window
-(defaults: λ 1, refit every 10, window 500, 20 samples before the first fit). Reports out-of-sample hit rate, MAE
-and R². Small, dependency-free linear algebra with tests that recover known coefficients. The API trains it online:
+`lr_pred_bps` and `hour_utc`, see section 3.6), target = realised net bps after latency. Walk-forward
+(`RidgeSignal`): every sample is scored out-of-sample before it is stored, then the model refits every
+`refitEvery` samples on the trailing window (defaults: λ 1, refit every 10, window 500, 20 samples before the
+first fit). At prediction time each standardised input is clamped to ±6 sigma of the fitted window
+(`inputClampSigma`), so a near-constant column that jumps cannot dominate the gate. Reports out-of-sample hit
+rate, MAE and R². Small, dependency-free linear algebra with tests that recover known coefficients. The API trains it online:
 every evaluated opportunity becomes a sample once its re-priced outcome is observable (`realizeExecution`).
 
 ### 5.2 LLM pattern miner (packages/llm)
