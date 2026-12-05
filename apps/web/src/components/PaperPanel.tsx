@@ -25,6 +25,7 @@ import {
   fmtUnits,
   fmtUsd,
   fmtUsdSigned,
+  usdSign,
 } from '../lib/format.js';
 import {
   baseDecimals,
@@ -50,7 +51,9 @@ const TRADES_SHOWN = 50;
 
 export function PaperStats({ state }: { state: PaperStateWire }) {
   const m = state.metrics;
-  const pnlTone = state.pnlUsd > 0 ? 'up' : state.pnlUsd < 0 ? 'down' : 'neutral';
+  // The tone follows the displayed figure: a PnL that rounds to $0.00 is neutral, not red or green.
+  const pnlSign = usdSign(state.pnlUsd);
+  const pnlTone = pnlSign > 0 ? 'up' : pnlSign < 0 ? 'down' : 'neutral';
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" data-testid="paper-stats">
       <StatTile

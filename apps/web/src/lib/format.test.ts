@@ -13,6 +13,7 @@ import {
   fmtUsd,
   fmtUsdFine,
   fmtUsdSigned,
+  usdSign,
 } from './format.js';
 
 describe('USD formatting (2 dp)', () => {
@@ -96,6 +97,37 @@ describe('smallest-unit amounts', () => {
   });
   it('handles amounts far beyond the float range exactly', () => {
     expect(fmtUnits('123456789012345678901234567890', 18, 3)).toBe('123,456,789,012.345');
+  });
+});
+
+describe('values that round to zero carry no sign', () => {
+  it('prints an unsigned zero for small negative and positive USD amounts', () => {
+    expect(fmtUsd(-0.004)).toBe('$0.00');
+    expect(fmtUsdSigned(-0.004)).toBe('$0.00');
+    expect(fmtUsdSigned(0.004)).toBe('$0.00');
+    expect(fmtUsdSigned(-0.006)).toBe('-$0.01');
+    expect(fmtUsdSigned(0.006)).toBe('+$0.01');
+    expect(fmtUsdFine(-0.00001)).toBe('$0.0000');
+    expect(fmtUsdFine(-0.5)).toBe('-$0.5000');
+  });
+  it('prints an unsigned zero for small bps values, percentages, integers and decimals', () => {
+    expect(fmtBps(-0.04)).toBe('0.0 bps');
+    expect(fmtBpsSigned(-0.04)).toBe('0.0 bps');
+    expect(fmtBpsSigned(0.04)).toBe('0.0 bps');
+    expect(fmtBpsSigned(-0.06)).toBe('-0.1 bps');
+    expect(fmtBpsSigned(0.06)).toBe('+0.1 bps');
+    expect(fmtPct(-0)).toBe('0.0%');
+    expect(fmtPct(-0.0004)).toBe('0.0%');
+    expect(fmtInt(-0)).toBe('0');
+    expect(fmtInt(-0.4)).toBe('0');
+    expect(fmtNum(-0.004)).toBe('0.00');
+    expect(fmtNum(-0.04, 1)).toBe('0.0');
+  });
+  it('reports the sign a USD amount is displayed with', () => {
+    expect(usdSign(-0.004)).toBe(0);
+    expect(usdSign(0.004)).toBe(0);
+    expect(usdSign(-0.006)).toBe(-1);
+    expect(usdSign(12)).toBe(1);
   });
 });
 
