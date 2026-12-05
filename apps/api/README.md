@@ -54,7 +54,8 @@ that directory (root pinned, dotfiles ignored, SPA fallback to `index.html` for 
 
 Client sends `{ "type": "hello", "chain"?: "solana" | "ethereum" }` (any other message, invalid JSON
 or a binary frame closes the socket with 1003; more than 10 msg/s closes with 1008; frames > 64 KiB
-with 1009; no hello within 10 s closes with 1008; two missed pongs terminates). Server answers with
+with 1009; no hello within 10 s closes with 1008; two missed pongs terminates; a socket closed for
+cause or refused at a cap is ignored from then on and terminated after 1 s). Server answers with
 a `snapshot` envelope and then streams `{ type, chain, ts, payload }` with `type ∈ quotes | opportunities`
 (once per tick) `| trade | paper_state | feed_status | signals | patterns | chain_changed`, all
 validated against `WsEnvelopeSchema` in tests. A client without a chain follows the active chain.

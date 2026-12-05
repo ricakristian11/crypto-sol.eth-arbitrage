@@ -476,7 +476,9 @@ As implemented (`apps/api`, verified against `@arb/core/wire`):
   chain follows the active chain (`chain_changed` goes to everyone). Close codes: 1003 invalid JSON,
   wrong message or binary frame; 1008 more than 10 messages/s (burst 20), no hello within 10 s, or the per-IP
   cap (`WS_MAX_CONNECTIONS_PER_IP`); 1009 frame > 64 KiB; 1013 global cap (`WS_MAX_CONNECTIONS`); 1001 on
-  shutdown. Ping every 30 s, two missed pongs or > 1 MiB of unsent data → `terminate()`.
+  shutdown. Ping every 30 s, two missed pongs or > 1 MiB of unsent data → `terminate()`. A socket the server
+  closes for cause or refuses at a cap is ignored from then on, still counts against both caps while it is
+  open, and is terminated 1 s after its close frame if the peer has not finished the handshake.
 
 ## 7. Dashboard (apps/web)
 
