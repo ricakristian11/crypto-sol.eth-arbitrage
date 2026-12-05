@@ -1,6 +1,6 @@
 import { SOL, USDC_SOLANA } from '@arb/core';
 import { z } from 'zod';
-import { FeedParseError, errorMessage } from '../../errors.js';
+import { FeedError, FeedParseError, errorMessage } from '../../errors.js';
 import { noopLogger, systemClock, type Clock, type Logger, type RandomFn } from '../../types.js';
 import { fetchJson, type FetchLike } from '../../util/fetchJson.js';
 import { toNonNegativeNumber } from '../../util/numbers.js';
@@ -39,6 +39,10 @@ export const METEORA_POOLS_URL =
 export const DEFAULT_DISCOVERY_TTL_MS = 5 * 60 * 1000;
 export const DEFAULT_DISCOVERY_MAX_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_DISCOVERY_TIMEOUT_MS = 15_000;
+/** A failed load is not repeated before this long; the delay doubles per consecutive failure up to the TTL. */
+export const DISCOVERY_FAILURE_BACKOFF_MS = 30_000;
+/** `invalidate(venue)` forces at most one re-download per venue in this window. */
+export const DISCOVERY_INVALIDATE_MIN_INTERVAL_MS = 60_000;
 
 const base58 = z.string().min(32).max(44);
 const numberish = z.union([z.number(), z.string()]);
@@ -163,6 +167,15 @@ interface CacheEntry<T> {
   ts: number;
 }
 
+/** Negative-cache entry: the last load failed and is not retried before `retryAt`. */
+interface FailureEntry {
+  error: Error;
+  retryAt: number;
+  count: number;
+}
+
+type PoolLoader = (signal?: AbortSignal) => Promise<PoolInfo>;
+
 function isSolUsdcPair(a: string, b: string): boolean {
   return (
     (a === SOL.address && b === USDC_SOLANA.address) ||
@@ -170,12 +183,25 @@ function isSolUsdcPair(a: string, b: string): boolean {
   );
 }
 
+/**
+ * Cached pool lookups. A caller never waits for a REST host once a pool is known, and a failing
+ * host is not asked again on every call:
+ *
+ * - a fresh entry (younger than the TTL) is returned as it is;
+ * - an expired entry is returned immediately and refreshed in the background
+ *   (stale-while-revalidate); if the refresh fails the entry stays;
+ * - a failed load is negative-cached with a backoff (30 s, doubling per consecutive failure up to
+ *   the TTL): until it elapses the stale entry is served, or the cached error is rethrown at once
+ *   when there is no entry.
+ */
 export class PoolDiscovery {
   private readonly clock: Clock;
   private readonly logger: Logger;
   private readonly limiter: RateLimiter;
   private readonly ttlMs: number;
   private readonly cache = new Map<string, CacheEntry<PoolInfo>>();
+  private readonly failures = new Map<string, FailureEntry>();
+  private readonly invalidatedAt = new Map<string, number>();
   private readonly inflight = new Map<string, Promise<PoolInfo>>();
 
   constructor(private readonly options: PoolDiscoveryOptions = {}) {
@@ -198,20 +224,43 @@ export class PoolDiscovery {
     return this.cached('meteora', (s) => this.loadMeteora(s), signal) as Promise<MeteoraPoolInfo>;
   }
 
-  /** Drops cached entries (tests, or after a decoding mismatch suggests the pool changed). */
+  /**
+   * Without a venue: forgets everything (tests). With a venue (a decoding mismatch suggests the
+   * pool changed): marks its entry expired so the next lookup refreshes it in the background while
+   * the entry keeps being served. Honoured at most once per venue per minute, so an error that
+   * persists cannot turn every tick into a REST download.
+   */
   invalidate(venue?: string): void {
-    if (venue === undefined) this.cache.clear();
-    else this.cache.delete(venue);
+    if (venue === undefined) {
+      this.cache.clear();
+      this.failures.clear();
+      this.invalidatedAt.clear();
+      return;
+    }
+    const now = this.clock.now();
+    const last = this.invalidatedAt.get(venue);
+    if (last !== undefined && now - last < DISCOVERY_INVALIDATE_MIN_INTERVAL_MS) return;
+    this.invalidatedAt.set(venue, now);
+    const hit = this.cache.get(venue);
+    if (hit !== undefined) hit.ts = Number.NEGATIVE_INFINITY;
   }
 
-  private async cached(
-    key: string,
-    loader: (signal?: AbortSignal) => Promise<PoolInfo>,
-    signal?: AbortSignal,
-  ): Promise<PoolInfo> {
-    const hit = this.cache.get(key);
+  private cached(key: string, loader: PoolLoader, signal?: AbortSignal): Promise<PoolInfo> {
     const now = this.clock.now();
-    if (hit !== undefined && now - hit.ts <= this.ttlMs) return hit.value;
+    const hit = this.cache.get(key);
+    if (hit !== undefined && now - hit.ts <= this.ttlMs) return Promise.resolve(hit.value);
+    const failure = this.failures.get(key);
+    const backingOff = failure !== undefined && now < failure.retryAt;
+    if (hit !== undefined) {
+      // The failure is recorded and logged by load(); the stale entry is the answer either way.
+      if (!backingOff) this.load(key, loader, signal).catch(() => undefined);
+      return Promise.resolve(hit.value);
+    }
+    if (backingOff) return Promise.reject(failure.error);
+    return this.load(key, loader, signal);
+  }
+
+  private load(key: string, loader: PoolLoader, signal?: AbortSignal): Promise<PoolInfo> {
     const pending = this.inflight.get(key);
     if (pending !== undefined) return pending;
     const task = (async () => {
@@ -225,15 +274,11 @@ export class PoolDiscovery {
           signal,
         });
         this.cache.set(key, { value, ts: this.clock.now() });
+        this.failures.delete(key);
         return value;
       } catch (error) {
-        if (hit !== undefined) {
-          this.logger.warn(
-            { venue: key, err: errorMessage(error) },
-            'pool discovery failed, keeping stale entry',
-          );
-          return hit.value;
-        }
+        // A cancelled load (adapter stopped) says nothing about the host.
+        if (signal?.aborted !== true) this.recordFailure(key, error);
         throw error;
       } finally {
         this.inflight.delete(key);
@@ -241,6 +286,17 @@ export class PoolDiscovery {
     })();
     this.inflight.set(key, task);
     return task;
+  }
+
+  private recordFailure(key: string, error: unknown): void {
+    const count = (this.failures.get(key)?.count ?? 0) + 1;
+    const backoffMs = Math.min(this.ttlMs, DISCOVERY_FAILURE_BACKOFF_MS * 2 ** (count - 1));
+    const cause = error instanceof Error ? error : new FeedError(errorMessage(error));
+    this.failures.set(key, { error: cause, retryAt: this.clock.now() + backoffMs, count });
+    this.logger.warn(
+      { venue: key, err: errorMessage(error), retryInMs: backoffMs, stale: this.cache.has(key) },
+      'pool discovery failed',
+    );
   }
 
   private async get<T>(

@@ -1,8 +1,8 @@
 import { SOL, USDC_SOLANA } from '@arb/core';
 import { describe, expect, it } from 'vitest';
-import { FeedParseError } from '../../errors.js';
-import { createFakeClock } from '../../testing/fakeClock.js';
-import { createFakeFetch, jsonResponse } from '../../testing/fakeFetch.js';
+import { FeedHttpError, FeedParseError } from '../../errors.js';
+import { createFakeClock, settle } from '../../testing/fakeClock.js';
+import { createFakeFetch, jsonResponse, type FakeRoute } from '../../testing/fakeFetch.js';
 import { METEORA_POOLS_URL, MeteoraPoolSchema, PoolDiscovery } from './discovery.js';
 import recordedMeteoraPools from './__fixtures__/meteora-pools.recorded.json' with { type: 'json' };
 import {
@@ -16,6 +16,18 @@ import {
 } from './discoveryFixtures.js';
 
 const RAYDIUM_PROGRAM = '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8';
+
+/** A REST host that accepts the request and never answers (the request only ends when aborted). */
+const hang: FakeRoute = (_url, init) =>
+  new Promise<Response>((_resolve, reject) => {
+    init.signal.addEventListener(
+      'abort',
+      () => {
+        reject(new Error('aborted'));
+      },
+      { once: true },
+    );
+  });
 
 describe('PoolDiscovery', () => {
   it('resolves the Raydium pool, mapping vaults to base/quote whatever the mint order', async () => {
@@ -164,8 +176,11 @@ describe('PoolDiscovery', () => {
     await discovery.orca();
     expect(fake.calls).toHaveLength(1);
     clock.advance(60_001);
-    await discovery.orca();
+    await discovery.orca(); // the expired entry is served at once and refreshed in the background
+    await settle();
     expect(fake.calls).toHaveLength(2);
+    await discovery.orca();
+    expect(fake.calls).toHaveLength(2); // fresh again
     fake.route('api.orca.so/v2/solana/pools', () => jsonResponse({ error: 'nope' }, 503));
     clock.advance(60_001);
     const pending = discovery.orca();
@@ -173,6 +188,98 @@ describe('PoolDiscovery', () => {
     const stale = await pending;
     expect(stale.address).toBe(ORCA_POOL);
     expect(fake.calls.length).toBeGreaterThan(2);
+  });
+
+  it('negative-caches a failed load: the host is not asked again before the backoff elapses', async () => {
+    const clock = createFakeClock();
+    const routes = discoveryRoutes();
+    const fake = createFakeFetch({
+      ...routes,
+      'api.orca.so/v2/solana/pools': () => jsonResponse({ error: 'nope' }, 503),
+    });
+    const discovery = new PoolDiscovery({ fetch: fake.fetch, clock, random: () => 0 });
+    const outcome = (): Promise<unknown> =>
+      discovery.orca().then(
+        (pool) => pool,
+        (error: unknown) => error,
+      );
+    const first = outcome();
+    await clock.advanceAsync(1_000, 100);
+    const error = await first;
+    expect(error).toBeInstanceOf(FeedHttpError);
+    expect(fake.calls).toHaveLength(3); // one load = three attempts
+    // 28 lookups in the next 28 s (one per adapter tick): the cached error, no request.
+    for (let t = 0; t < 28; t += 1) {
+      clock.advance(1_000);
+      expect(await outcome()).toBe(error);
+    }
+    expect(fake.calls).toHaveLength(3);
+    // 30 s after the failure the host is tried again; the backoff then doubles to 60 s.
+    clock.advance(2_000);
+    const second = outcome();
+    await clock.advanceAsync(1_000, 100);
+    expect(await second).toBeInstanceOf(FeedHttpError);
+    expect(fake.calls).toHaveLength(6);
+    clock.advance(45_000);
+    expect(await outcome()).toBeInstanceOf(FeedHttpError);
+    expect(fake.calls).toHaveLength(6);
+    // The host recovers: the next load after the backoff succeeds and clears the failure.
+    fake.route('api.orca.so/v2/solana/pools', routes['api.orca.so/v2/solana/pools'] ?? hang);
+    clock.advance(15_000);
+    expect(await outcome()).toMatchObject({ venue: 'orca', address: ORCA_POOL });
+    expect(fake.calls).toHaveLength(7);
+  });
+
+  it('serves an expired entry immediately while the refresh hangs, and backs off when it fails', async () => {
+    const clock = createFakeClock();
+    const routes = discoveryRoutes();
+    const fake = createFakeFetch(routes);
+    const discovery = new PoolDiscovery({
+      fetch: fake.fetch,
+      clock,
+      cacheTtlMs: 60_000,
+      random: () => 0,
+    });
+    await discovery.orca();
+    fake.route('api.orca.so/v2/solana/pools', hang);
+    clock.advance(60_001);
+    // No clock movement between the call and its result: the caller does not wait for the host.
+    expect((await discovery.orca()).address).toBe(ORCA_POOL);
+    await settle(2);
+    expect(fake.calls).toHaveLength(2); // the background refresh is in flight
+    expect((await discovery.orca()).address).toBe(ORCA_POOL);
+    expect(fake.calls).toHaveLength(2); // and is not started twice
+    await clock.advanceAsync(46_000, 500); // 3 attempts x 15 s timeout
+    expect(fake.calls).toHaveLength(4);
+    for (let t = 0; t < 28; t += 1) {
+      clock.advance(1_000);
+      expect((await discovery.orca()).address).toBe(ORCA_POOL);
+    }
+    await settle(2);
+    expect(fake.calls).toHaveLength(4); // backing off: stale entry, no request
+    fake.route('api.orca.so/v2/solana/pools', routes['api.orca.so/v2/solana/pools'] ?? hang);
+    clock.advance(3_000);
+    expect((await discovery.orca()).address).toBe(ORCA_POOL);
+    await settle();
+    expect(fake.calls).toHaveLength(5);
+    clock.advance(30_000);
+    await discovery.orca();
+    await settle(2);
+    expect(fake.calls).toHaveLength(5); // refreshed: fresh for another TTL
+  });
+
+  it('honours invalidate(venue) at most once per minute and keeps serving the entry', async () => {
+    const clock = createFakeClock();
+    const fake = createFakeFetch(discoveryRoutes());
+    const discovery = new PoolDiscovery({ fetch: fake.fetch, clock, random: () => 0 });
+    await discovery.orca();
+    for (let t = 0; t < 90; t += 1) {
+      discovery.invalidate('orca');
+      expect((await discovery.orca()).address).toBe(ORCA_POOL);
+      await settle(3);
+      clock.advance(1_000);
+    }
+    expect(fake.calls).toHaveLength(3); // first load, re-download at t = 0 and at t = 60 s
   });
 
   it('fails loudly when no SOL/USDC pool is present', async () => {

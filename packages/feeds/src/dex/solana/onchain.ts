@@ -52,6 +52,11 @@ export const DEFAULT_SOLANA_FEE_REFRESH_MS = 10_000;
 export const DEFAULT_SOLANA_OVERRIDE_MAX_AGE_MS = 15_000;
 /** Public RPC allows 100 requests / 10 s per IP (ARCHITECTURE §3.2); stay well inside it. */
 export const DEFAULT_SOLANA_RPC_RATE_PER_SEC = 5;
+/**
+ * Longest the first tick after start() waits for pool discovery, so a normal boot reads every pool
+ * in its first `getMultipleAccounts`. A later tick never waits for discovery while any pool is known.
+ */
+export const DEFAULT_SOLANA_DISCOVERY_WAIT_MS = 2_000;
 
 export interface SolanaOnchainAdapterOptions {
   rpc: SolanaRpcLike;
@@ -61,6 +66,7 @@ export interface SolanaOnchainAdapterOptions {
   pollMs?: number;
   feeRefreshMs?: number;
   overrideMaxAgeMs?: number;
+  discoveryWaitMs?: number;
   jitoTipLamports?: bigint;
   shared?: SolanaDexShared;
   limiter?: RateLimiter;
@@ -123,7 +129,12 @@ export class SolanaOnchainAdapter implements FeedAdapter {
   private readonly pollMs: number;
   private readonly feeRefreshMs: number;
   private readonly overrideMaxAgeMs: number;
+  private readonly discoveryWaitMs: number;
+  /** Last good target per venue: a tick quotes from these and never waits for a REST host. */
   private readonly targets = new Map<SolanaOnchainVenue, PoolTarget>();
+  /** Last discovery error logged per venue (a negative-cached error repeats on every tick). */
+  private readonly discoveryErrors = new Map<SolanaOnchainVenue, unknown>();
+  private discoveryAwaited = false;
   private sink: FeedSink | null = null;
   private abort = new AbortController();
   private timer: TimerHandle | null = null;
@@ -148,6 +159,7 @@ export class SolanaOnchainAdapter implements FeedAdapter {
     this.pollMs = options.pollMs ?? DEFAULT_SOLANA_POLL_MS;
     this.feeRefreshMs = options.feeRefreshMs ?? DEFAULT_SOLANA_FEE_REFRESH_MS;
     this.overrideMaxAgeMs = options.overrideMaxAgeMs ?? DEFAULT_SOLANA_OVERRIDE_MAX_AGE_MS;
+    this.discoveryWaitMs = options.discoveryWaitMs ?? DEFAULT_SOLANA_DISCOVERY_WAIT_MS;
   }
 
   start(sink: FeedSink): Promise<void> {
@@ -155,6 +167,7 @@ export class SolanaOnchainAdapter implements FeedAdapter {
     this.running = true;
     this.sink = sink;
     this.abort = new AbortController();
+    this.discoveryAwaited = false;
     this.emitStatus('down', 'starting');
     this.runTick();
     return Promise.resolve();
@@ -213,17 +226,56 @@ export class SolanaOnchainAdapter implements FeedAdapter {
     );
   }
 
+  /**
+   * Targets to read this tick. Every venue is looked up independently and in parallel; a lookup
+   * that succeeds replaces the venue's target, one that fails or is still pending leaves the last
+   * good target in place. Discovery is only awaited when there is nothing to quote from yet: the
+   * first tick gives it `discoveryWaitMs`, and a tick without any known pool waits for the first
+   * one. A slow or failing REST host therefore never delays the venues whose pool is known.
+   */
   private async ensureTargets(): Promise<PoolTarget[]> {
     const signal = this.abort.signal;
+    const lookups = this.venues.map((venue) => this.lookupTarget(venue, signal));
+    if (!this.discoveryAwaited) {
+      this.discoveryAwaited = true;
+      await this.settledWithin(Promise.all(lookups), this.discoveryWaitMs);
+    }
+    if (this.targets.size === 0) await firstFound(lookups);
     const targets: PoolTarget[] = [];
     for (const venue of this.venues) {
-      try {
-        targets.push(await this.resolveTarget(venue, signal));
-      } catch (error) {
-        this.logger.warn({ venue, err: errorMessage(error) }, 'pool discovery failed');
-      }
+      const target = this.targets.get(venue);
+      if (target !== undefined) targets.push(target);
     }
     return targets;
+  }
+
+  /** Resolves to whether the venue's target was (re)resolved; never rejects. */
+  private async lookupTarget(venue: SolanaOnchainVenue, signal: AbortSignal): Promise<boolean> {
+    try {
+      await this.resolveTarget(venue, signal);
+      this.discoveryErrors.delete(venue);
+      return true;
+    } catch (error) {
+      if (this.running && this.discoveryErrors.get(venue) !== error) {
+        this.discoveryErrors.set(venue, error);
+        this.logger.warn(
+          { venue, err: errorMessage(error), usingLastTarget: this.targets.has(venue) },
+          'pool discovery failed',
+        );
+      }
+      return false;
+    }
+  }
+
+  /** Resolves when `work` (which never rejects) settles or after `ms` on the clock, whichever is first. */
+  private settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const handle = this.clock.setTimeout(resolve, ms);
+      void work.then(() => {
+        this.clock.clearTimeout(handle);
+        resolve();
+      });
+    });
   }
 
   private async resolveTarget(venue: SolanaOnchainVenue, signal: AbortSignal): Promise<PoolTarget> {
@@ -432,6 +484,20 @@ export function decodePool(
       return { venue: 'meteora', mid, tvlUsd: target.info.tvlUsd, lpFeeBps };
     }
   }
+}
+
+/** Resolves once one lookup found a target, or once all of them finished without one. */
+function firstFound(lookups: readonly Promise<boolean>[]): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let remaining = lookups.length;
+    if (remaining === 0) resolve();
+    for (const lookup of lookups) {
+      void lookup.then((found) => {
+        remaining -= 1;
+        if (found || remaining === 0) resolve();
+      });
+    }
+  });
 }
 
 export type { PoolTarget };

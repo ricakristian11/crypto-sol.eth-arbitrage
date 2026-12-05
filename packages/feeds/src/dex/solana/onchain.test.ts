@@ -1,9 +1,21 @@
-import { DEX_LP_FEE_BPS, SOL, USDC_SOLANA, getVenue, networkFeeUsdFor } from '@arb/core';
+import {
+  DEX_LP_FEE_BPS,
+  SOL,
+  USDC_SOLANA,
+  getVenue,
+  networkFeeUsdFor,
+  type VenueQuote,
+} from '@arb/core';
 import type { RpcTransport } from '@solana/kit';
 import { describe, expect, it } from 'vitest';
 import { RateLimiter } from '../../util/rateLimiter.js';
 import { createFakeClock, settle, type FakeClock } from '../../testing/fakeClock.js';
-import { createFakeFetch } from '../../testing/fakeFetch.js';
+import {
+  createFakeFetch,
+  jsonResponse,
+  type FakeFetch,
+  type FakeRoute,
+} from '../../testing/fakeFetch.js';
 import { createRecordingSink } from '../../testing/fakeSink.js';
 import { PoolDiscovery } from './discovery.js';
 import {
@@ -119,21 +131,57 @@ interface Setup {
   chain: FakeChain;
   shared: SolanaDexShared;
   adapter: SolanaOnchainAdapter;
+  rest: FakeFetch;
+}
+
+const METEORA_ROUTE = 'dlmm.datapi.meteora.ag/pools';
+
+/** A REST host that accepts the request and never answers (the request only ends when aborted). */
+const hangingRoute: FakeRoute = (_url, init) =>
+  new Promise<Response>((_resolve, reject) => {
+    init.signal.addEventListener(
+      'abort',
+      () => {
+        reject(new Error('aborted'));
+      },
+      { once: true },
+    );
+  });
+
+/** Largest gap (ms) between consecutive quotes of `venue`, counting from `from` and up to `to`. */
+function maxQuoteGapMs(
+  quotes: readonly VenueQuote[],
+  venue: string,
+  from: number,
+  to: number,
+): number {
+  let last = from;
+  let gap = 0;
+  for (const quote of quotes) {
+    if (quote.venue !== venue) continue;
+    gap = Math.max(gap, quote.ts - last);
+    last = quote.ts;
+  }
+  return Math.max(gap, to - last);
 }
 
 function setup(
   overrides: Partial<ConstructorParameters<typeof SolanaOnchainAdapter>[0]> = {},
+  discovery: { routes?: Record<string, FakeRoute>; cacheTtlMs?: number } = {},
 ): Setup {
   const clock = createFakeClock();
   const chain = createFakeChain();
   seedAccounts(chain);
   const shared = new SolanaDexShared();
+  const rest = createFakeFetch({ ...discoveryRoutes(), ...discovery.routes });
   const adapter = new SolanaOnchainAdapter({
     rpc: createSolanaRpcClient({ transport: chain.transport }),
     discovery: new PoolDiscovery({
-      fetch: createFakeFetch(discoveryRoutes()).fetch,
+      fetch: rest.fetch,
       clock,
       limiter: new RateLimiter(1_000, 100, clock),
+      cacheTtlMs: discovery.cacheTtlMs,
+      random: () => 0,
     }),
     notionalUsd: 1_000,
     pollMs: 1_000,
@@ -143,7 +191,7 @@ function setup(
     random: () => 0,
     ...overrides,
   });
-  return { clock, chain, shared, adapter };
+  return { clock, chain, shared, adapter, rest };
 }
 
 describe('SolanaOnchainAdapter', () => {
@@ -306,6 +354,73 @@ describe('SolanaOnchainAdapter', () => {
     await settle();
     expect(sink.quotes.map((q) => q.venue)).toEqual(['raydium', 'meteora']);
     expect(sink.lastStatus()?.health).toBe('live');
+    await adapter.stop();
+  });
+
+  it('keeps quoting the other venues every pollMs while one discovery host hangs from boot', async () => {
+    const { clock, adapter, rest } = setup({}, { routes: { [METEORA_ROUTE]: hangingRoute } });
+    const sink = createRecordingSink();
+    const start = clock.now();
+    await adapter.start(sink);
+    await clock.advanceAsync(180_000, 250);
+    // The first read waits for discovery at most discoveryWaitMs (2 s), then one tick per second.
+    for (const venue of ['raydium', 'orca']) {
+      expect(sink.quotes.find((q) => q.venue === venue)?.ts).toBeLessThanOrEqual(start + 2_250);
+      expect(maxQuoteGapMs(sink.quotes, venue, start + 2_250, clock.now())).toBeLessThanOrEqual(
+        1_500,
+      );
+    }
+    expect(sink.quotes.some((q) => q.venue === 'meteora')).toBe(false);
+    expect(sink.lastStatus()?.health).toBe('live');
+    // 3 attempts x 15 s, then a 30 s and a 60 s backoff: the hanging host is not asked every tick.
+    const asked = rest.calls.filter((c) => c.url.host === 'dlmm.datapi.meteora.ag');
+    expect(asked.length).toBeGreaterThanOrEqual(3);
+    expect(asked.length).toBeLessThanOrEqual(7);
+    await adapter.stop();
+  });
+
+  it('keeps every venue ticking, the stale one included, when its discovery host hangs after the TTL', async () => {
+    const { clock, adapter, rest } = setup({}, { cacheTtlMs: 60_000 });
+    const sink = createRecordingSink();
+    const start = clock.now();
+    await adapter.start(sink);
+    await clock.advanceAsync(30_000, 250);
+    rest.route(METEORA_ROUTE, hangingRoute);
+    await clock.advanceAsync(150_000, 250);
+    for (const venue of ['raydium', 'orca', 'meteora']) {
+      expect(maxQuoteGapMs(sink.quotes, venue, start, clock.now())).toBeLessThanOrEqual(1_500);
+    }
+    await adapter.stop();
+  });
+
+  it('does not hammer a discovery host that fails fast', async () => {
+    const { clock, adapter, rest } = setup(
+      {},
+      { routes: { [METEORA_ROUTE]: () => jsonResponse({ error: 'unavailable' }, 503) } },
+    );
+    const sink = createRecordingSink();
+    const start = clock.now();
+    await adapter.start(sink);
+    await clock.advanceAsync(120_000, 250);
+    expect(maxQuoteGapMs(sink.quotes, 'raydium', start, clock.now())).toBeLessThanOrEqual(1_500);
+    // Loads at t = 0, 30 s and 90 s (backoff 30 s, then 60 s), three attempts each.
+    const asked = rest.calls.filter((c) => c.url.host === 'dlmm.datapi.meteora.ag');
+    expect(asked).toHaveLength(9);
+    await adapter.stop();
+  });
+
+  it('re-downloads a pool whose account stops decoding at most once per minute', async () => {
+    const { clock, chain, adapter, rest } = setup();
+    chain.accounts.set(ORCA_POOL, new Uint8Array(653)); // zeroed: wrong discriminator
+    const sink = createRecordingSink();
+    const start = clock.now();
+    await adapter.start(sink);
+    await clock.advanceAsync(120_000, 250);
+    expect(maxQuoteGapMs(sink.quotes, 'raydium', start, clock.now())).toBeLessThanOrEqual(1_500);
+    expect(sink.quotes.some((q) => q.venue === 'orca')).toBe(false);
+    const asked = rest.calls.filter((c) => c.url.host === 'api.orca.so');
+    expect(asked.length).toBeGreaterThanOrEqual(2);
+    expect(asked.length).toBeLessThanOrEqual(4);
     await adapter.stop();
   });
 });
