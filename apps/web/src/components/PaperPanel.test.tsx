@@ -102,6 +102,46 @@ describe('PaperPanel', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('rejects an empty min net field instead of saving 0, and the values the API refuses', () => {
+    const { calls } = stubFetch({});
+    renderWithStore(<PaperPanel />);
+    const input = screen.getByTestId<HTMLInputElement>('settings-min-net-bps');
+    // A cleared field (and any text a number input cannot parse, which it reports as '').
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('settings-save'));
+    expect(calls).toHaveLength(0);
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a min net bps value');
+    // The API accepts 0 … 1000 (apps/api/src/routes/paper.ts): the form must not promise more.
+    for (const value of ['-5', '-0.1', '1000.5']) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.click(screen.getByTestId('settings-save'));
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Min net bps must be between 0 and 1000.',
+      );
+    }
+    expect(calls).toHaveLength(0);
+    expect(input.min).toBe('0');
+    expect(input.max).toBe('1000');
+  });
+
+  it('accepts the bounds 0 and 1000', async () => {
+    const { calls } = stubFetch({ '/api/paper/settings': {}, '/api/paper/state': PAPER_STATE });
+    const store = fixtureStore();
+    renderWithStore(<PaperPanel />, store);
+    for (const value of ['0', '1000']) {
+      fireEvent.change(screen.getByTestId('settings-min-net-bps'), { target: { value } });
+      fireEvent.click(screen.getByTestId('settings-save'));
+      expect(screen.queryByRole('alert')).toBeNull();
+      await waitFor(() => {
+        expect(screen.getByTestId('settings-save')).toBeEnabled();
+      });
+    }
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([
+      { minNetBps: 0, autoTrade: true },
+      { minNetBps: 1000, autoTrade: true },
+    ]);
+  });
+
   it('resets only after confirmation', async () => {
     const { calls } = stubFetch({
       '/api/paper/reset': {},
