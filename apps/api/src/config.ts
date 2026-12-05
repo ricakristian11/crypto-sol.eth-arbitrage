@@ -213,9 +213,10 @@ function schemaFor(env: AppEnv) {
       .min(1)
       .max(24 * 60)
       .default(120),
-    HISTORY_DIR: z.string().max(4096).default('data/history'),
+    // Unset = derived from DATA_DIR (`<DATA_DIR>/history`, `<DATA_DIR>/patterns.json`); '' = off.
+    HISTORY_DIR: z.string().max(4096).optional(),
     DATA_DIR: z.string().min(1).max(4096).default('data'),
-    PATTERNS_FILE: z.string().max(4096).default('data/patterns.json'),
+    PATTERNS_FILE: z.string().max(4096).optional(),
     WEB_DIST: z.string().min(1).max(4096).optional(),
     TRUST_PROXY: z.string().max(4096).optional(),
     WS_MAX_CONNECTIONS: int().min(1).max(10_000).default(100),
@@ -297,8 +298,33 @@ function insideRoot(target: string, root: string): boolean {
   return target === root || target.startsWith(root + path.sep);
 }
 
+/** Resolved data locations: `null` = switched off with an empty string. */
+interface DataPaths {
+  dataDir: string;
+  historyDir: string | null;
+  patternsFile: string | null;
+}
+
+/**
+ * HISTORY_DIR and PATTERNS_FILE default to locations inside DATA_DIR, so moving the root alone
+ * moves them with it; explicit values are resolved against cwd like every other path.
+ */
+function resolveDataPaths(raw: RawConfig, cwd: string): DataPaths {
+  const dataDir = path.resolve(cwd, raw.DATA_DIR);
+  const under = (value: string | undefined, name: string): string | null => {
+    if (value === undefined) return path.join(dataDir, name);
+    return value === '' ? null : path.resolve(cwd, value);
+  };
+  return {
+    dataDir,
+    historyDir: under(raw.HISTORY_DIR, 'history'),
+    patternsFile: under(raw.PATTERNS_FILE, 'patterns.json'),
+  };
+}
+
 /** Cross-variable rules of docs/ENVIRONMENTS.md and docs/SECURITY.md §3. */
-function crossChecks(raw: RawConfig, dataDir: string, cwd: string): string[] {
+function crossChecks(raw: RawConfig, paths: DataPaths, cwd: string): string[] {
+  const { dataDir } = paths;
   const issues: string[] = [];
   const env = raw.APP_ENV;
   const llmEnabled = env !== 'prod' && raw.LLM_PROVIDER !== 'off';
@@ -339,10 +365,10 @@ function crossChecks(raw: RawConfig, dataDir: string, cwd: string): string[] {
   if (raw.REPLAY_FILE !== undefined && !insideRoot(path.resolve(cwd, raw.REPLAY_FILE), dataDir)) {
     issues.push(`REPLAY_FILE: must be inside DATA_DIR (${dataDir})`);
   }
-  if (raw.HISTORY_DIR !== '' && !insideRoot(path.resolve(cwd, raw.HISTORY_DIR), dataDir)) {
+  if (paths.historyDir !== null && !insideRoot(paths.historyDir, dataDir)) {
     issues.push(`HISTORY_DIR: must be inside DATA_DIR (${dataDir})`);
   }
-  if (raw.PATTERNS_FILE !== '' && !insideRoot(path.resolve(cwd, raw.PATTERNS_FILE), dataDir)) {
+  if (paths.patternsFile !== null && !insideRoot(paths.patternsFile, dataDir)) {
     issues.push(`PATTERNS_FILE: must be inside DATA_DIR (${dataDir})`);
   }
   if (llmEnabled && raw.LLM_PROVIDER === 'anthropic' && raw.ANTHROPIC_API_KEY === undefined) {
@@ -389,8 +415,9 @@ export function loadConfig(source: EnvSource, options: LoadConfigOptions = {}): 
   if (!parsed.success) throw new ConfigError(parsed.error.issues.map(issueText));
   const raw = parsed.data;
 
-  const dataDir = path.resolve(cwd, raw.DATA_DIR);
-  const issues = crossChecks(raw, dataDir, cwd);
+  const paths = resolveDataPaths(raw, cwd);
+  const { dataDir } = paths;
+  const issues = crossChecks(raw, paths, cwd);
   const llmEnabled = env !== 'prod' && raw.LLM_PROVIDER !== 'off';
 
   const feedsParse = FeedsConfigSchema.safeParse({
@@ -447,8 +474,8 @@ export function loadConfig(source: EnvSource, options: LoadConfigOptions = {}): 
     historyMinutes: raw.HISTORY_MINUTES,
     historyLen,
     dataDir,
-    historyDir: raw.HISTORY_DIR === '' ? null : path.resolve(cwd, raw.HISTORY_DIR),
-    patternsFile: raw.PATTERNS_FILE === '' ? null : path.resolve(cwd, raw.PATTERNS_FILE),
+    historyDir: paths.historyDir,
+    patternsFile: paths.patternsFile,
     webDist: raw.WEB_DIST === undefined ? null : path.resolve(cwd, raw.WEB_DIST),
     trustProxy: raw.TRUST_PROXY === undefined ? false : splitList(raw.TRUST_PROXY),
     ws: {
