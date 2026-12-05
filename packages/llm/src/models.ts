@@ -1,7 +1,7 @@
 import { UnknownModelError } from './errors.js';
 
 /** Anthropic list prices used by the cost meter; keep in sync with docs/LLM_PATTERNS.md. */
-export const PRICING_AS_OF = '2026-10' as const;
+export const PRICING_AS_OF = '2026-11' as const;
 
 export const MODEL_TIERS = ['opus', 'sonnet', 'haiku', 'fable'] as const;
 export type ModelTier = (typeof MODEL_TIERS)[number];
@@ -10,6 +10,7 @@ export const MODEL_IDS = [
   'claude-opus-5-5',
   'claude-sonnet-5-5',
   'claude-haiku-5-5',
+  'claude-fable-5-2',
   'claude-fable-5-1',
   'claude-opus-5',
   'claude-sonnet-5',
@@ -72,20 +73,32 @@ export const MODELS: readonly ModelInfo[] = [
     asOf: PRICING_AS_OF,
   },
   {
+    id: 'claude-fable-5-2',
+    label: 'Claude Fable 5.2',
+    tier: 'fable',
+    inputUsdPerMTok: 8,
+    outputUsdPerMTok: 40,
+    cacheReadUsdPerMTok: 0.2,
+    supportsServerFallback: true,
+    notes:
+      'Most capable, opt-in. Thinking is always on (explicit thinking configs are rejected). Requires an organisation with 30-day data retention; not available under zero data retention. Structured outputs are unavailable in organisations that use customer-managed encryption keys (CMEK).',
+    asOf: PRICING_AS_OF,
+  },
+  {
     id: 'claude-fable-5-1',
-    label: 'Claude Fable 5.1',
+    label: 'Claude Fable 5.1 (previous generation)',
     tier: 'fable',
     inputUsdPerMTok: 10,
     outputUsdPerMTok: 50,
     cacheReadUsdPerMTok: 0.25,
     supportsServerFallback: true,
     notes:
-      'Most capable, opt-in. Thinking is always on (explicit thinking configs are rejected). Requires an organisation with 30-day data retention; not available under zero data retention.',
+      'Previous generation, kept for comparison; Claude Fable 5.2 is more capable and cheaper. Thinking is always on. Requires an organisation with 30-day data retention; structured outputs are unavailable under CMEK.',
     asOf: PRICING_AS_OF,
   },
   {
     id: 'claude-opus-5',
-    label: 'Claude Opus 5',
+    label: 'Claude Opus 5 (previous generation)',
     tier: 'opus',
     inputUsdPerMTok: 5,
     outputUsdPerMTok: 25,
@@ -96,7 +109,7 @@ export const MODELS: readonly ModelInfo[] = [
   },
   {
     id: 'claude-sonnet-5',
-    label: 'Claude Sonnet 5',
+    label: 'Claude Sonnet 5 (previous generation)',
     tier: 'sonnet',
     inputUsdPerMTok: 2,
     outputUsdPerMTok: 10,

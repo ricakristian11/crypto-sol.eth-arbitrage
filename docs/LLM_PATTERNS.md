@@ -29,16 +29,17 @@ allow-list below, structured outputs, refusal handling, cost meter.
    it execution-aware on the chain's realised snapshots and re-scores every 30 ticks. Activation requires
    `n ≥ LLM_MIN_SAMPLES` and positive average net bps; manual deactivation sticks.
 
-## Models (allow-list, dev/beta; `packages/llm/src/models.ts`, prices as of 2026-10, USD per MTok input / output / cache read)
+## Models (allow-list, dev/beta; `packages/llm/src/models.ts`, prices as of 2026-11, USD per MTok input / output / cache read)
 
-| id                  | tier   | price              | server fallback | notes                                                                                                       |
-| ------------------- | ------ | ------------------ | --------------- | ----------------------------------------------------------------------------------------------------------- |
-| `claude-opus-5-5`   | opus   | 4 / 20 / 0.20      | yes             | **default**; adaptive thinking, default effort `medium`, so the miner sets `LLM_EFFORT` (`high`) explicitly |
-| `claude-sonnet-5-5` | sonnet | 2 / 10 / 0.10      | yes             | faster, cheaper                                                                                             |
-| `claude-haiku-5-5`  | haiku  | 0.10 / 0.50 / 0.01 | **no**          | cheapest, good for frequent re-mining; prices for prompts ≤ 100K tokens; a refusal stays refused            |
-| `claude-fable-5-1`  | fable  | 10 / 50 / 0.25     | yes             | most capable, opt-in; thinking always on; organisation with 30-day data retention required                  |
-| `claude-opus-5`     | opus   | 5 / 25 / 0.50      | yes             | previous generation, kept for comparison                                                                    |
-| `claude-sonnet-5`   | sonnet | 2 / 10 / 0.20      | no              | previous generation, kept for comparison                                                                    |
+| id                  | tier   | price              | server fallback | notes                                                                                                                                   |
+| ------------------- | ------ | ------------------ | --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `claude-opus-5-5`   | opus   | 4 / 20 / 0.20      | yes             | **default**; adaptive thinking, default effort `medium`, so the miner sets `LLM_EFFORT` (`high`) explicitly                             |
+| `claude-sonnet-5-5` | sonnet | 2 / 10 / 0.10      | yes             | faster, cheaper                                                                                                                         |
+| `claude-haiku-5-5`  | haiku  | 0.10 / 0.50 / 0.01 | **no**          | cheapest, good for frequent re-mining; prices for prompts ≤ 100K tokens; a refusal stays refused                                        |
+| `claude-fable-5-2`  | fable  | 8 / 40 / 0.20      | yes             | most capable, opt-in; thinking always on; organisation with 30-day data retention required; no structured outputs in CMEK organisations |
+| `claude-fable-5-1`  | fable  | 10 / 50 / 0.25     | yes             | previous generation, kept for comparison (Fable 5.2 is more capable and cheaper); same retention and CMEK constraints                   |
+| `claude-opus-5`     | opus   | 5 / 25 / 0.50      | yes             | previous generation, kept for comparison                                                                                                |
+| `claude-sonnet-5`   | sonnet | 2 / 10 / 0.20      | no              | previous generation, kept for comparison                                                                                                |
 
 Cache writes are billed at 1.25× the input price. Keep the table in sync with the Anthropic pricing page and
 `docs/agents/llm-pattern-miner.md`. The model is chosen at boot (`LLM_MODEL`), per session

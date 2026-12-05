@@ -74,6 +74,24 @@ describe('createAnthropicProvider request shape', () => {
     expect(typeof call?.output_config.format.parse).toBe('function');
   });
 
+  it('uses the same request surface for Fable 5.2: no thinking config, effort, default fallbacks', async () => {
+    const fake = fakeClient((params) => reply(params, { output: output([pattern()]) }));
+    const { provider } = setup(fake.client);
+    const result = await provider.mine({
+      model: getModel('claude-fable-5-2'),
+      digest,
+      effort: 'medium',
+    });
+    const call = fake.calls[0];
+    expect(call?.model).toBe('claude-fable-5-2');
+    expect(call).not.toHaveProperty('thinking');
+    expect(call?.output_config.effort).toBe('medium');
+    expect(call?.betas).toEqual(['server-side-fallback-2026-07-01']);
+    expect(call?.fallbacks).toBe('default');
+    // 2500 input * $8 + 700 output * $40 = 20000 + 28000 micro-USD
+    expect(result.costUsd).toBeCloseTo(0.048, 10);
+  });
+
   it('omits betas and fallbacks for Haiku (no server-side fallback)', async () => {
     const fake = fakeClient((params) => reply(params, { output: output([pattern()]) }));
     const { provider } = setup(fake.client);
