@@ -390,7 +390,8 @@ every evaluated opportunity becomes a sample once its re-priced outcome is obser
 
 - Input: a compact _market digest_ (per venue pair: spread stats, fee hurdle, hour-of-day profile, recent
   opportunity outcomes, current regression coefficients) and the last N paper trades. Raw ticks are never sent.
-- Call (`providers/anthropic.ts`): `client.beta.messages.parse` with **structured outputs** (`output_config.format`
+- Call (`providers/anthropic.ts`): `client.beta.messages.stream` + `finalMessage()` (streamed, one 10-minute
+  deadline per run, a started generation is never re-sent) with **structured outputs** (`output_config.format`
   from the zod schema, `output_config.effort` = `LLM_EFFORT`), adaptive thinking (no `thinking` block is sent),
   prompt caching on the stable system prompt (`cache_control: ephemeral`), `max_tokens` 16 000, and
   `fallbacks: "default"` + beta header `server-side-fallback-2026-07-01` for the models that support it;

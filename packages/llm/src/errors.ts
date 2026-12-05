@@ -68,6 +68,7 @@ export const PROVIDER_ERROR_KINDS = [
   'authentication',
   'rate_limit',
   'bad_request',
+  'timeout',
   'connection',
   'api',
   'sdk',

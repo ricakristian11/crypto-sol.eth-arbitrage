@@ -24,17 +24,28 @@ component) is charged for a serving model with no row at all.
 
 ## Request shape (`providers/anthropic.ts`)
 
-`client.beta.messages.parse({ model, max_tokens: 16000, system: [{ type: 'text', text: SYSTEM_PROMPT,
+`client.beta.messages.stream({ model, max_tokens: 16000, system: [{ type: 'text', text: SYSTEM_PROMPT,
 cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: digestJson }],
-output_config: { format: { type: 'json_schema', schema: LLM_OUTPUT_JSON_SCHEMA, parse }, effort }, betas: ['server-side-fallback-2026-07-01'],
-fallbacks: 'default' })`. `betas`/`fallbacks` are omitted for models without server fallback; `thinking` is
-never sent (adaptive is the default everywhere, Fable rejects explicit configs). The format's `parse` is
-wrapped to return `null` instead of throwing, so `stop_reason` is checked before any content is read:
+output_config: { format: { type: 'json_schema', schema: LLM_OUTPUT_JSON_SCHEMA, parse }, effort },
+betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal, timeout })` read with
+`finalMessage()`. `betas`/`fallbacks` are omitted for models without server fallback; `thinking` is
+never sent (adaptive is the default everywhere, Fable rejects explicit configs). The format's `parse`
+returns `null` instead of throwing, so `stop_reason` is checked before any content is read:
 `refusal` → `{ refused: { category, explanation }, rules: [] }` (never thrown); `max_tokens` →
 `TruncatedOutputError`; unparseable → `InvalidOutputError`, whose detail comes from a fixed vocabulary
-(`describeIssues`: schema paths and labels, never parser or zod messages that quote model text). SDK errors map most-specific-first to
-`ProviderError` (`authentication | rate_limit | bad_request | connection | api | sdk`) with status, API
-error type and request id only: never the key, headers or request body.
+(`describeIssues`: schema paths and labels, never parser or zod messages that quote model text). SDK
+errors map most-specific-first to `ProviderError`
+(`authentication | rate_limit | bad_request | timeout | connection | api | sdk`) with status, API error
+type and request id only: never the key, headers or request body.
+
+Timeouts and retries: the request is streamed, so there is no HTTP response timeout for a long
+generation to hit. One deadline covers the whole run (`timeoutMs`, default `DEFAULT_TIMEOUT_MS` = 10
+minutes); it aborts through the `signal`, which the SDK does not retry, and the SDK's own
+time-to-response `timeout` is the deadline plus `SDK_TIMEOUT_MARGIN_MS` so that it never fires first.
+SDK retries (`maxRetries`, default 2, with backoff) therefore only cover requests that failed before a
+response arrived (429, 5xx, connection errors). A run abandoned at the deadline (kind `timeout`) or
+broken after the stream opened is metered at the pre-call projection; a request refused up front is not.
+`providers/anthropic.sdk.test.ts` runs the provider against the real SDK client with an injected `fetch`.
 
 ## Guardrails
 

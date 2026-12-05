@@ -160,7 +160,7 @@ The later full-code scan verifies each item against `packages/feeds`, `packages/
 
 ### 3.7 Cost abuse
 
-- [x] `LLM_DAILY_BUDGET_USD` enforced server-side in `packages/llm/src/cost.ts` before each request (projected cost from `max_tokens` + cached input) and after (actual usage). Over budget → 429 from `POST /api/patterns/mine`. (packages/llm/src/cost.ts `ensureBudget`/`record`, providers/anthropic.ts projection; apps/api/src/runtime/orchestrator.ts maps `BudgetExceededError` → 429)
+- [x] `LLM_DAILY_BUDGET_USD` enforced server-side in `packages/llm/src/cost.ts` before each request (projected cost from `max_tokens` + cached input) and after (actual usage, summed over `usage.iterations` for a fallback-served run; the projection itself when a run is abandoned at its deadline or breaks mid-stream). Over budget → 429 from `POST /api/patterns/mine`. (packages/llm/src/cost.ts `ensureBudget`/`recordUsd`, providers/anthropic.ts projection and `billedUsage`; apps/api/src/runtime/orchestrator.ts maps `BudgetExceededError` → 429)
 - [x] `POST /api/patterns/mine` rate-limited (e.g. 1 request / 60 s globally, 1 in flight) and returns 403 in prod before any other work. (apps/api/src/routes/patterns.ts: 403 first, per-IP token bucket (burst 2, 1/30 s) → 429, `MinerBusyError` → 409)
 - [x] `LLM_MINE_INTERVAL_MIN` periodic mining respects the same budget and is off by default. (apps/api/src/runtime/orchestrator.ts `minePeriodic` goes through the same miner/cost meter; default 0)
 - [x] `PUT /api/models/selected` accepts only ids from the allow-list in `packages/llm/src/models.ts`. (apps/api/src/runtime/orchestrator.ts `selectModel` → `isAllowedModel`)

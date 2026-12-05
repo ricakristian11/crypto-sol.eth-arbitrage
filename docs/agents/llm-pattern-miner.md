@@ -19,10 +19,12 @@ Files: `packages/llm/src/{models.ts,prompt.ts,schema.ts,miner.ts,cost.ts,types.t
   conditions, ≤ 8 branching, feature enum, numeric bounds, chain = digest chain or `any`, venue ids of that
   chain). Changing a rule field means changing core first (`rules/schema.ts`, `RULE_LIMITS`), then
   `schema.ts`, `prompt.ts` (`RULE_BOUNDS`, kept in sync by `prompt.test.ts`), `apps/web/src/lib/rulePretty.ts`.
-- **Call** (`providers/anthropic.ts`): `buildRequestParams` is the exact request (`client.beta.messages.parse`):
-  `max_tokens` 16 000, cached system prompt, `output_config: { format, effort }`, `fallbacks: 'default'` + its
-  beta header only when `supportsServerFallback`; check `stop_reason` (`refusal`, `max_tokens`) before reading
-  content; typed SDK error classes most-specific-first in `mapSdkError`; usage → `cost.ts` → daily budget.
+- **Call** (`providers/anthropic.ts`): `buildRequestParams` is the exact request, streamed with
+  `client.beta.messages.stream` and read with `finalMessage()`: `max_tokens` 16 000, cached system prompt,
+  `output_config: { format, effort }`, `fallbacks: 'default'` + its beta header only when
+  `supportsServerFallback`; one deadline per run through an `AbortSignal` (never a blind retry of a started
+  generation); check `stop_reason` (`refusal`, `max_tokens`) before reading content; typed SDK error classes
+  most-specific-first in `mapSdkError`; usage (`usage.iterations` when present) → `cost.ts` → daily budget.
   `miner.ts` (`createMiner`) owns the allow-list check on overrides, the single in-flight run, `maxRulesPerRun`,
   `runId` and the digest window.
 - **Backtest gate** lives in core (`backtest.ts`); the miner only _proposes_. The API scores and activates
@@ -30,6 +32,6 @@ Files: `packages/llm/src/{models.ts,prompt.ts,schema.ts,miner.ts,cost.ts,types.t
   errors to HTTP codes in `apps/api/src/runtime/orchestrator.ts` (`mapLlmError`).
 - **Mock provider** (`providers/mock.ts`): must produce schema-valid rules from the digest so e2e tests and keyless
   dev work; it must stay deterministic for a given digest.
-- Tests: inject a fake client (`AnthropicParseClient`) or provider; cover the request shape, refusal, `max_tokens`,
+- Tests: inject a fake client (`AnthropicStreamClient`) or provider; cover the request shape, refusal, `max_tokens`,
   invalid output, over-budget, busy, unknown model (`providers/anthropic.test.ts`, `miner.test.ts`) and
   prod-disabled (`apps/api/src/routes/routes.test.ts`, `runtime/orchestrator.test.ts`).

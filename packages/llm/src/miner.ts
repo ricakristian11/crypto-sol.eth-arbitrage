@@ -11,7 +11,7 @@ import {
   type ModelInfo,
 } from './models.js';
 import { parseDigest } from './prompt.js';
-import { createAnthropicProvider, type AnthropicParseClient } from './providers/anthropic.js';
+import { createAnthropicProvider, type AnthropicStreamClient } from './providers/anthropic.js';
 import { createMockProvider } from './providers/mock.js';
 import {
   EFFORTS,
@@ -48,12 +48,14 @@ export type MinerConfigInput = z.input<typeof MinerConfigSchema>;
 
 export interface MinerDeps {
   /** Injected Anthropic client (tests); ignored by the mock provider. */
-  client?: AnthropicParseClient;
+  client?: AnthropicStreamClient;
   /** Full provider override (tests). */
   provider?: MiningProvider;
   clock?: () => number;
   logger?: Logger;
+  /** SDK retries before a response arrives (anthropic provider). */
   maxRetries?: number;
+  /** Wall-clock deadline of one run in ms (anthropic provider); see `DEFAULT_TIMEOUT_MS`. */
   timeoutMs?: number;
 }
 

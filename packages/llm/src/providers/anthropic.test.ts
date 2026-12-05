@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { PatternRuleSchema, type Expr } from '@arb/core';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeClient, output, pattern, reply } from '../__fixtures__/anthropic.js';
 import { fixtureDigest } from '../__fixtures__/digest.js';
 import { createCostMeter, type CostMeter } from '../cost.js';
@@ -15,13 +15,18 @@ import { buildSystemPrompt, buildUserMessage } from '../prompt.js';
 import { LLM_OUTPUT_JSON_SCHEMA } from '../schema.js';
 import type { Logger } from '../types.js';
 import {
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_TIMEOUT_MS,
   MAX_OUTPUT_TOKENS,
+  SDK_TIMEOUT_MARGIN_MS,
   SERVER_FALLBACK_BETA,
+  approxTokens,
   createAnthropicProvider,
   createOutputFormat,
   mapSdkError,
   redactSecrets,
-  type AnthropicParseClient,
+  type AnthropicStreamClient,
+  type MineResponse,
 } from './anthropic.js';
 
 const digest = fixtureDigest();
@@ -29,7 +34,7 @@ const opus = getModel('claude-opus-5-5');
 const haiku = getModel('claude-haiku-5-5');
 
 function setup(
-  client: AnthropicParseClient,
+  client: AnthropicStreamClient,
   budget = 5,
 ): { provider: ReturnType<typeof createAnthropicProvider>; logs: object[]; meter: CostMeter } {
   const logs: object[] = [];
@@ -474,6 +479,191 @@ describe('createAnthropicProvider outcomes', () => {
   });
 });
 
+describe('long generations: streaming, one deadline, no blind retry', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // worst case for one opus 5.5 run: the whole prompt uncached plus max_tokens of output
+  const projectedUsd =
+    ((approxTokens(buildSystemPrompt()) + approxTokens(buildUserMessage(digest))) * 4 +
+      MAX_OUTPUT_TOKENS * 20) /
+    1_000_000;
+  const rateLimited = (): unknown =>
+    Anthropic.APIError.generate(
+      429,
+      { type: 'error', error: { type: 'rate_limit_error', message: 'slow down' } },
+      undefined,
+      new Headers({ 'request-id': 'req_2' }),
+    );
+
+  it('streams the request and gives the SDK a time-to-response limit beyond its own deadline', async () => {
+    // 16K output tokens in 120 s would need more than 133 tokens/s sustained: the deadline is 10 minutes.
+    expect(DEFAULT_TIMEOUT_MS).toBe(600_000);
+    expect(DEFAULT_MAX_RETRIES).toBe(2);
+    const fake = fakeClient((params) => reply(params, { output: output([pattern()]) }));
+    await setup(fake.client).provider.mine({ model: opus, digest, effort: 'high' });
+    expect(fake.calls).toHaveLength(1);
+    // `stream()` sets `stream: true` itself; the params are the same as for a non-streaming request
+    expect(fake.calls[0]).not.toHaveProperty('stream');
+    const options = fake.options[0];
+    expect(options?.signal).toBeInstanceOf(AbortSignal);
+    expect(options?.signal.aborted).toBe(false);
+    // The SDK retries its own timeouts; it must never be the one that fires first.
+    expect(options?.timeout).toBe(DEFAULT_TIMEOUT_MS + SDK_TIMEOUT_MARGIN_MS);
+  });
+
+  it('lets a generation run for minutes (the old 120 s client timeout aborted and re-sent it)', async () => {
+    vi.useFakeTimers();
+    const fake = fakeClient(
+      (params, _call, ctx) =>
+        new Promise<MineResponse>((resolve) => {
+          ctx.connect();
+          setTimeout(() => {
+            resolve(reply(params, { output: output([pattern()]) }));
+          }, 480_000);
+        }),
+    );
+    const { provider } = setup(fake.client);
+    const pending = provider.mine({ model: opus, digest, effort: 'high' });
+    await vi.advanceTimersByTimeAsync(480_000);
+    const result = await pending;
+    expect(result.rules).toHaveLength(1);
+    expect(fake.calls).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('abandons a run at the deadline: aborted, not retried, metered at the projected worst case', async () => {
+    vi.useFakeTimers();
+    const fake = fakeClient(
+      (_params, _call, ctx) =>
+        new Promise<MineResponse>((_resolve, reject) => {
+          ctx.connect();
+          ctx.options?.signal.addEventListener('abort', () => {
+            reject(new Anthropic.APIUserAbortError());
+          });
+        }),
+    );
+    const { provider, logs, meter } = setup(fake.client);
+    const settled = provider.mine({ model: opus, digest, effort: 'high' }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS - 1);
+    expect(fake.options[0]?.signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await settled;
+    expect(error).toBeInstanceOf(ProviderError);
+    const timeout = error as ProviderError;
+    expect(timeout.kind).toBe('timeout');
+    expect(timeout.retryable).toBe(false);
+    expect(timeout.message).toBe(
+      'Anthropic timeout: no complete response within 600 s; the run was abandoned and metered at its projected cost',
+    );
+    expect(fake.options[0]?.signal.aborted).toBe(true);
+    expect(fake.calls).toHaveLength(1);
+    expect(projectedUsd).toBeGreaterThan(0.32);
+    expect(meter.spentToday()).toBeCloseTo(projectedUsd, 10);
+    expect(meter.callsToday()).toBe(1);
+    expect(logs).toEqual([
+      {
+        kind: 'timeout',
+        status: undefined,
+        type: null,
+        requestId: null,
+        abandoned: true,
+        meteredUsd: meter.spentToday(),
+      },
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('enforces the deadline even if the client ignores the abort signal', async () => {
+    vi.useFakeTimers();
+    const fake = fakeClient(() => new Promise<MineResponse>(() => undefined));
+    const costMeter = createCostMeter({ dailyBudgetUsd: 5, clock: () => Date.UTC(2026, 9, 31) });
+    const provider = createAnthropicProvider({ client: fake.client, costMeter, timeoutMs: 90_000 });
+    const settled = provider.mine({ model: haiku, digest, effort: 'low' }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(90_000);
+    const error = await settled;
+    expect(error).toBeInstanceOf(ProviderError);
+    expect((error as ProviderError).kind).toBe('timeout');
+    expect((error as ProviderError).message).toMatch(/within 90 s/);
+    expect(fake.options[0]?.timeout).toBe(90_000 + SDK_TIMEOUT_MARGIN_MS);
+    // never connected, but a request that may be generating server-side is still metered
+    expect(costMeter.spentToday()).toBeGreaterThan(0);
+    expect(costMeter.callsToday()).toBe(1);
+  });
+
+  it('meters a generation that fails after the stream opened, but not a request refused up front', async () => {
+    const dropped = fakeClient((_params, _call, ctx) => {
+      ctx.connect();
+      throw new Anthropic.APIConnectionError({ message: 'socket hang up' });
+    });
+    const midStream = setup(dropped.client);
+    const error = await midStream.provider
+      .mine({ model: opus, digest, effort: 'high' })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProviderError);
+    expect((error as ProviderError).kind).toBe('connection');
+    expect(midStream.meter.spentToday()).toBeCloseTo(projectedUsd, 10);
+    expect(midStream.logs).toEqual([
+      {
+        kind: 'connection',
+        status: undefined,
+        type: null,
+        requestId: null,
+        abandoned: true,
+        meteredUsd: midStream.meter.spentToday(),
+      },
+    ]);
+
+    const refused = fakeClient(() => {
+      throw rateLimited();
+    });
+    const upFront = setup(refused.client);
+    await expect(
+      upFront.provider.mine({ model: opus, digest, effort: 'high' }),
+    ).rejects.toMatchObject({ kind: 'rate_limit', retryable: true });
+    expect(upFront.meter.spentToday()).toBe(0);
+    expect(upFront.meter.callsToday()).toBe(0);
+    expect(upFront.logs).toEqual([
+      { kind: 'rate_limit', status: 429, type: 'rate_limit_error', requestId: 'req_2' },
+    ]);
+  });
+
+  it('a second run after an abandoned one is checked against the metered spend', async () => {
+    vi.useFakeTimers();
+    let hang = true;
+    const fake = fakeClient((params, _call, ctx) => {
+      if (!hang) return reply(params, { output: output([pattern()]) });
+      ctx.connect();
+      return new Promise<MineResponse>(() => undefined);
+    });
+    // budget for one projected run (about $0.33) but not two
+    const { provider, meter } = setup(fake.client, 0.5);
+    const first = provider.mine({ model: opus, digest, effort: 'high' }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS);
+    expect(await first).toBeInstanceOf(ProviderError);
+    hang = false;
+    await expect(provider.mine({ model: opus, digest, effort: 'high' })).rejects.toThrow(
+      BudgetExceededError,
+    );
+    expect(fake.calls).toHaveLength(1);
+    expect(meter.remainingToday()).toBeLessThan(0.2);
+  });
+
+  it('reads usage from a streamed message whose usage has no iterations key', async () => {
+    const fake = fakeClient((params) => {
+      const { iterations: _absent, ...usage } = reply(params, {}).usage;
+      return {
+        ...reply(params, { output: output([pattern()]) }),
+        usage: usage,
+      };
+    });
+    const result = await setup(fake.client).provider.mine({ model: opus, digest, effort: 'high' });
+    expect(result.servedByFallback).toBe(false);
+    expect(result.costUsd).toBeCloseTo(0.024, 10);
+  });
+});
+
 describe('SDK error mapping', () => {
   const headers = new Headers({
     'x-api-key': 'sk-ant-api03-secretsecretsecret',
@@ -492,7 +682,8 @@ describe('SDK error mapping', () => {
       [api(429, 'rate_limit_error', 'slow down'), 'rate_limit', 429, true],
       [api(400, 'invalid_request_error', 'bad'), 'bad_request', 400, false],
       [new Anthropic.APIConnectionError({ message: 'ECONNRESET' }), 'connection', undefined, true],
-      [new Anthropic.APIConnectionTimeoutError(), 'connection', undefined, true],
+      // a timed-out generation may have been paid for: never flagged retryable
+      [new Anthropic.APIConnectionTimeoutError(), 'timeout', undefined, false],
       [api(529, 'overloaded_error', 'overloaded'), 'api', 529, true],
       [api(403, 'permission_error', 'nope'), 'api', 403, false],
       [api(404, 'not_found_error', 'gone'), 'api', 404, false],

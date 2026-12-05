@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type {
-  AnthropicParseClient,
+  AnthropicStreamClient,
+  MineRequestOptions,
   MineRequestParams,
   MineResponse,
 } from '../providers/anthropic.js';
@@ -30,7 +31,7 @@ const DEFAULT_USAGE = {
   cache_creation_input_tokens: 0,
 };
 
-/** Builds the response the SDK's `beta.messages.parse` would return for the given request. */
+/** Builds the message the SDK's `beta.messages.stream(...).finalMessage()` would resolve to. */
 export function reply(params: MineRequestParams, spec: ReplySpec = {}): MineResponse {
   const text = spec.text ?? (spec.output === undefined ? null : JSON.stringify(spec.output));
   const stopReason = spec.stopReason ?? 'end_turn';
@@ -66,24 +67,63 @@ export function reply(params: MineRequestParams, spec: ReplySpec = {}): MineResp
   };
 }
 
-export interface FakeClient {
-  client: AnthropicParseClient;
-  calls: MineRequestParams[];
+/** What a fake handler can do besides answering. */
+export interface FakeCall {
+  /** The request options the provider passed (abort signal, SDK timeout). */
+  options: MineRequestOptions | undefined;
+  /**
+   * Marks the stream as connected (HTTP 200 received, generation running). Called automatically right
+   * before a handler's response is delivered; call it yourself to fail or hang mid-generation.
+   */
+  connect(): void;
 }
 
-/** A plain object with `beta.messages.parse`; the handler receives the exact request params. */
+export interface FakeClient {
+  client: AnthropicStreamClient;
+  calls: MineRequestParams[];
+  options: (MineRequestOptions | undefined)[];
+}
+
+/**
+ * A plain object with `beta.messages.stream`; the handler receives the exact request params. A handler
+ * that throws without calling `connect()` models a failure before the stream opened (HTTP 4xx/5xx).
+ */
 export function fakeClient(
-  handler: (params: MineRequestParams, call: number) => MineResponse | Promise<MineResponse>,
+  handler: (
+    params: MineRequestParams,
+    call: number,
+    ctx: FakeCall,
+  ) => MineResponse | Promise<MineResponse>,
 ): FakeClient {
   const calls: MineRequestParams[] = [];
+  const optionsLog: (MineRequestOptions | undefined)[] = [];
   return {
     calls,
+    options: optionsLog,
     client: {
       beta: {
         messages: {
-          parse: (params) => {
+          stream: (params, options) => {
             calls.push(params);
-            return Promise.resolve(handler(params, calls.length));
+            optionsLog.push(options);
+            const call = calls.length;
+            const listeners: (() => void)[] = [];
+            let connected = false;
+            const connect = (): void => {
+              if (connected) return;
+              connected = true;
+              for (const listener of listeners) listener();
+            };
+            return {
+              on: (_event, listener) => {
+                listeners.push(listener);
+              },
+              finalMessage: async () => {
+                const response = await handler(params, call, { options, connect });
+                connect();
+                return response;
+              },
+            };
           },
         },
       },
