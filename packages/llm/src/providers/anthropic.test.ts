@@ -377,6 +377,23 @@ describe('createAnthropicProvider outcomes', () => {
     expect(meter.spentToday()).toBeCloseTo(0.024, 10);
   });
 
+  it('rejects a rule proposed for the other chain than the digest', async () => {
+    const fake = fakeClient((params) =>
+      reply(params, {
+        output: output([
+          pattern({ chain: 'ethereum', buyVenue: 'binance', sellVenue: 'uniswap-v3-500' }),
+          pattern(),
+        ]),
+      }),
+    );
+    expect(digest.chain).toBe('solana');
+    const result = await setup(fake.client).provider.mine({ model: opus, digest, effort: 'high' });
+    expect(result.rules.map((r) => r.chain)).toEqual(['solana']);
+    expect(result.rejected).toEqual([
+      { index: 0, reason: "chain: rule targets 'ethereum' but the digest is 'solana'" },
+    ]);
+  });
+
   it('throws InvalidOutputError when the envelope does not parse (bad shape, not JSON, no text)', async () => {
     const badEnvelope = fakeClient((params) =>
       reply(params, { text: JSON.stringify({ patterns: pattern(), notes: '' }) }),

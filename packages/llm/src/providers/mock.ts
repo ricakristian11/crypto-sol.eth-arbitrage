@@ -158,7 +158,7 @@ export function createMockProvider(): MiningProvider {
     name: 'mock',
     mine(request) {
       const output = mockOutput(request.digest);
-      const { rules, rejected } = validateProposals(output);
+      const { rules, rejected } = validateProposals(output, request.digest.chain);
       return Promise.resolve({
         rules,
         rejected,

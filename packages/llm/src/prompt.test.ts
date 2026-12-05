@@ -63,6 +63,7 @@ describe('buildSystemPrompt', () => {
     expect(text).toMatch(/empty patterns list/);
     expect(text).toMatch(/net of all fees/);
     expect(text).toMatch(/Fewer rules beat more/);
+    expect(text).toContain("Set chain to the digest's chain or 'any'");
   });
 
   it('keeps RULE_BOUNDS in sync with the core proposal schema', () => {
