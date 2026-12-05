@@ -1,0 +1,58 @@
+# The same gate AGENTS.md asks for before a change is done, plus the two things a laptop run can
+# miss: a clean-container install and the production image actually booting.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: typecheck, lint, format, unit tests, build
+    runs-on: ubuntu-latest
+    container: node:22-bookworm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install (pnpm version comes from packageManager in package.json)
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm test
+      - run: pnpm build
+
+  e2e:
+    name: Playwright (dashboard against the API, simulated feeds)
+    runs-on: ubuntu-latest
+    container: node:22-bookworm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Install Chromium and its system libraries
+        run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+
+  docker:
+    name: Docker image builds, boots and serves
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the image
+        run: docker build -f infra/docker/Dockerfile -t arb:ci .
+      - name: Boot it as docker-compose does and probe it
+        run: sh scripts/docker-smoke.sh arb:ci
