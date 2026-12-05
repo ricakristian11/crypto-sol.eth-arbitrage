@@ -65,4 +65,20 @@ test.describe('layout', () => {
     const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(luminance(bg)).toBeGreaterThan(0.8);
   });
+  test('stat tiles show their full values at a desktop width', async ({ page }) => {
+    // Five tiles in one row of the narrow right-hand column used to clip "$69,8…" / "9 won · 8 lo…".
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await openDashboard(page);
+    await expect(page.getByTestId('stat-equity')).toContainText(/start \$[\d,]+\.\d{2}/);
+    for (const group of ['paper-stats', 'signals-metrics']) {
+      const clipped = await page
+        .getByTestId(group)
+        .evaluate((el) =>
+          [...el.querySelectorAll('div')]
+            .filter((d) => d.children.length === 0 && d.scrollWidth > d.clientWidth)
+            .map((d) => d.textContent),
+        );
+      expect(clipped, group).toEqual([]);
+    }
+  });
 });

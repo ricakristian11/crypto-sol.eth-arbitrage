@@ -59,7 +59,7 @@ export function PaperStats({ state }: { state: PaperStateWire }) {
   const pnlSign = usdSign(state.pnlUsd);
   const pnlTone = pnlSign > 0 ? 'up' : pnlSign < 0 ? 'down' : 'neutral';
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" data-testid="paper-stats">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" data-testid="paper-stats">
       <StatTile
         label="Equity"
         value={fmtUsd(state.equityUsd)}
