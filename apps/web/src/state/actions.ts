@@ -3,7 +3,7 @@
  * these with `void action(...)`; nothing here throws.
  */
 import type { Chain } from '@arb/core';
-import type { PaperSettingsPatchWire, VenueQuoteWire } from '@arb/core/wire';
+import type { PaperSettingsPatchWire, VenueQuoteWire, WsEnvelope } from '@arb/core/wire';
 import * as api from './api.js';
 import type { ApiResult } from './api.js';
 import type { Pending, Store } from './store.js';
@@ -142,6 +142,24 @@ export async function ensureConfig(store: Store, socket?: ChainSink): Promise<vo
   }
   if (config.llm.enabled) tasks.push(refreshModels(store));
   await Promise.all(tasks);
+}
+
+/**
+ * What the socket client does with every valid envelope: feed it to the store and, when it is a
+ * `chain_changed` to a chain this client is not showing (another client switched the active chain),
+ * follow it: re-hello for the new chain and refill the view over REST.
+ */
+export async function receiveEnvelope(
+  store: Store,
+  envelope: WsEnvelope,
+  socket: ChainSink,
+): Promise<void> {
+  const before = store.getState().chain;
+  store.dispatch({ type: 'envelope', envelope });
+  if (envelope.type === 'chain_changed' && envelope.payload.chain !== before) {
+    socket.setChain(envelope.payload.chain);
+    await refreshChain(store, envelope.payload.chain);
+  }
 }
 
 /** Switch the view immediately, tell the API (`PUT /api/chain`) and the socket, then refresh. */
