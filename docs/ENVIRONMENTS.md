@@ -30,7 +30,7 @@ Rules enforced in code (`crossChecks` in `config.ts`, plus `FeedsConfigSchema` a
 - `GATE_MODE` is forced to `lr` in prod whatever the variable says.
 - `CORS_ORIGIN` is required outside dev and must be a comma-separated list of origins (`scheme://host[:port]`, no `*`, no path, no credentials).
 - `FEEDS=replay` requires `REPLAY_FILE`; `REPLAY_FILE`, `HISTORY_DIR` and `PATTERNS_FILE` must resolve inside `DATA_DIR`.
-- `TRUST_PROXY` entries must be IP addresses or CIDRs (never `true`).
+- `TRUST_PROXY` entries must be IPv4/IPv6 addresses or CIDRs with a prefix of 1–32 (IPv4) or 1–128 (IPv6); never `true`, never a zero prefix.
 
 ## Variables
 
