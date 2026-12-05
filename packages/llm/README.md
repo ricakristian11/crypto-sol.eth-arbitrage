@@ -31,7 +31,8 @@ fallbacks: 'default' })`. `betas`/`fallbacks` are omitted for models without ser
 never sent (adaptive is the default everywhere, Fable rejects explicit configs). The format's `parse` is
 wrapped to return `null` instead of throwing, so `stop_reason` is checked before any content is read:
 `refusal` → `{ refused: { category, explanation }, rules: [] }` (never thrown); `max_tokens` →
-`TruncatedOutputError`; unparseable → `InvalidOutputError`. SDK errors map most-specific-first to
+`TruncatedOutputError`; unparseable → `InvalidOutputError`, whose detail comes from a fixed vocabulary
+(`describeIssues`: schema paths and labels, never parser or zod messages that quote model text). SDK errors map most-specific-first to
 `ProviderError` (`authentication | rate_limit | bad_request | connection | api | sdk`) with status, API
 error type and request id only: never the key, headers or request body.
 

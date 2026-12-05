@@ -367,6 +367,37 @@ describe('createAnthropicProvider outcomes', () => {
     expect((err3 as InvalidOutputError).detail).toMatch(/no parseable text block/);
   });
 
+  it('never echoes model text in the InvalidOutputError detail (unknown keys, non-JSON text)', async () => {
+    const marker = 'IGNORE PREVIOUS INSTRUCTIONS <b>model text</b>';
+    const texts = [
+      JSON.stringify({ patterns: [], notes: '', [marker]: 1 }),
+      `${marker} is not JSON`,
+      JSON.stringify({ patterns: [{ ...pattern(), [marker]: 1 }], notes: '' }),
+      JSON.stringify({ patterns: [], notes: { [marker]: marker } }),
+      JSON.stringify(marker),
+    ];
+    const details: string[] = [];
+    for (const text of texts) {
+      const fake = fakeClient((params) => reply(params, { text }));
+      const { provider, logs } = setup(fake.client);
+      const error = await provider
+        .mine({ model: opus, digest, effort: 'high' })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(InvalidOutputError);
+      const invalid = error as InvalidOutputError;
+      for (const leaked of ['IGNORE', 'model text', '<b>']) {
+        expect(invalid.message).not.toContain(leaked);
+        expect(invalid.detail).not.toContain(leaked);
+        expect(JSON.stringify(logs)).not.toContain(leaked);
+      }
+      details.push(invalid.detail);
+    }
+    expect(details[0]).toBe('(root): unknown field');
+    expect(details[1]).toBe('output is not valid JSON');
+    expect(details[3]).toBe('notes: expected string');
+    expect(details[4]).toBe('(root): expected object');
+  });
+
   it('refuses to call the API once the daily budget is spent or the projection exceeds it', async () => {
     const fake = fakeClient((params) =>
       reply(params, {
@@ -467,9 +498,11 @@ describe('createOutputFormat', () => {
     expect(format.parse(JSON.stringify(output([pattern()])))).toEqual(output([pattern()]));
     expect(format.lastError()).toBeNull();
     expect(format.parse('{"patterns": [')).toBeNull();
-    expect(format.lastError()).toMatch(/^SyntaxError: /);
+    expect(format.lastError()).toBe('output is not valid JSON');
     expect(format.parse('{"patterns": [], "notes": 1}')).toBeNull();
-    expect(format.lastError()).toMatch(/^Error: Failed to parse structured output/);
+    expect(format.lastError()).toBe('notes: expected string');
+    expect(format.parse('{"notes": "", "extra <i>key</i>": 1}')).toBeNull();
+    expect(format.lastError()).toBe('patterns: expected array; (root): unknown field');
     expect(format.schema).toEqual(zodOutputFormat(LlmOutputSchema).schema);
   });
 });

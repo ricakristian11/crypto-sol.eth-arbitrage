@@ -84,6 +84,32 @@ export function toProposalInput(pattern: LlmPattern): Record<string, unknown> {
   return input;
 }
 
+const MAX_DESCRIBED_ISSUES = 5;
+
+function issueLabel(issue: z.core.$ZodIssue): string {
+  if (issue.code === 'invalid_type') return `expected ${issue.expected}`;
+  if (issue.code === 'invalid_value') return 'not an allowed value';
+  if (issue.code === 'unrecognized_keys') return 'unknown field';
+  if (issue.code === 'invalid_union') return 'not a valid expression';
+  return issue.code;
+}
+
+/**
+ * Zod issues of untrusted model output as `path: label` pairs from a fixed vocabulary. It never uses
+ * `issue.message`, unknown key names or input values, all of which can quote model text
+ * (docs/SECURITY.md 3.6); paths only hold keys of our own schema and array indices.
+ */
+export function describeIssues(issues: readonly z.core.$ZodIssue[], prefix = ''): string {
+  const parts = issues.map((issue) => {
+    const path = [prefix, ...issue.path.map((p) => String(p))].filter((p) => p !== '').join('.');
+    return `${path === '' ? '(root)' : path}: ${issueLabel(issue)}`;
+  });
+  const unique = [...new Set(parts)];
+  const shown = unique.slice(0, MAX_DESCRIBED_ISSUES);
+  if (unique.length > shown.length) shown.push(`${String(unique.length - shown.length)} more`);
+  return shown.join('; ');
+}
+
 function issueText(issues: readonly z.core.$ZodIssue[]): string {
   return issues
     .map((issue) => {
