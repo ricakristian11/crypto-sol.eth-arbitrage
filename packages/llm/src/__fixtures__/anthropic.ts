@@ -16,17 +16,40 @@ export interface ReplySpec {
   explanation?: string | null;
   model?: string;
   usage?: Partial<MineResponse['usage']>;
+  /**
+   * Adds a declined attempt on the requested model (same input, no output) before the returned message,
+   * which then becomes the `fallback_message` entry of `usage.iterations`.
+   */
   servedByFallback?: boolean;
 }
+
+const DEFAULT_USAGE = {
+  input_tokens: 2500,
+  output_tokens: 700,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: 0,
+};
 
 /** Builds the response the SDK's `beta.messages.parse` would return for the given request. */
 export function reply(params: MineRequestParams, spec: ReplySpec = {}): MineResponse {
   const text = spec.text ?? (spec.output === undefined ? null : JSON.stringify(spec.output));
   const stopReason = spec.stopReason ?? 'end_turn';
   const model = spec.model ?? params.model;
+  // Top-level usage covers the attempt that produced the returned message; `iterations` has every attempt.
+  const top = { ...DEFAULT_USAGE, ...spec.usage };
+  const served = {
+    model,
+    input_tokens: top.input_tokens,
+    output_tokens: top.output_tokens,
+    cache_read_input_tokens: top.cache_read_input_tokens ?? 0,
+    cache_creation_input_tokens: top.cache_creation_input_tokens ?? 0,
+  };
   const iterations: MineResponse['usage']['iterations'] = spec.servedByFallback
-    ? [{ type: 'message' }, { type: 'fallback_message' }]
-    : [{ type: 'message' }];
+    ? [
+        { ...served, type: 'message', model: params.model, output_tokens: 0 },
+        { ...served, type: 'fallback_message' },
+      ]
+    : [{ ...served, type: 'message' }];
   return {
     model,
     stop_reason: stopReason,
@@ -35,12 +58,9 @@ export function reply(params: MineRequestParams, spec: ReplySpec = {}): MineResp
         ? { category: spec.category ?? null, explanation: spec.explanation ?? null }
         : null,
     usage: {
-      input_tokens: 2500,
-      output_tokens: 700,
-      cache_read_input_tokens: 0,
-      cache_creation_input_tokens: 0,
-      iterations,
-      ...spec.usage,
+      ...top,
+      // An explicit `iterations: null` is kept (an API response without the per-attempt breakdown).
+      iterations: spec.usage?.iterations === undefined ? iterations : spec.usage.iterations,
     },
     parsed_output: text === null ? null : params.output_config.format.parse(text),
   };

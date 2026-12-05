@@ -1,5 +1,5 @@
 import { BudgetExceededError } from './errors.js';
-import { CACHE_WRITE_MULTIPLIER, getModel, type ModelId, type ModelInfo } from './models.js';
+import { CACHE_WRITE_MULTIPLIER, getModel, type ModelId, type ModelPricing } from './models.js';
 import type { TokenUsage } from './types.js';
 
 export interface CostMeterOptions {
@@ -11,9 +11,14 @@ export interface CostMeterOptions {
 export interface CostMeter {
   readonly dailyBudgetUsd: number;
   /** USD for the given usage at the model's list prices (cache writes at 1.25x input). */
-  estimate(usage: TokenUsage, model: ModelInfo | ModelId): number;
+  estimate(usage: TokenUsage, model: ModelPricing | ModelId): number;
   /** Adds the usage to today's spend and returns its cost. */
-  record(usage: TokenUsage, model: ModelInfo | ModelId): number;
+  record(usage: TokenUsage, model: ModelPricing | ModelId): number;
+  /**
+   * Adds an already priced amount to today's spend as one call and returns it: a response billed over
+   * several attempts (`usage.iterations`), or the pessimistic estimate of an abandoned request.
+   */
+  recordUsd(costUsd: number): number;
   spentToday(): number;
   remainingToday(): number;
   callsToday(): number;
@@ -50,7 +55,7 @@ function nonNegative(n: number, what: string): number {
   return n;
 }
 
-export function estimateCostUsd(usage: TokenUsage, model: ModelInfo): number {
+export function estimateCostUsd(usage: TokenUsage, model: ModelPricing): number {
   const input = nonNegative(usage.inputTokens, 'inputTokens') * model.inputUsdPerMTok;
   const output = nonNegative(usage.outputTokens, 'outputTokens') * model.outputUsdPerMTok;
   const cacheRead =
@@ -79,19 +84,20 @@ export function createCostMeter(options: CostMeterOptions): CostMeter {
       calls = 0;
     }
   };
-  const resolve = (model: ModelInfo | ModelId): ModelInfo =>
+  const resolve = (model: ModelPricing | ModelId): ModelPricing =>
     typeof model === 'string' ? getModel(model) : model;
+  const add = (costUsd: number): number => {
+    roll();
+    spent += costUsd;
+    calls += 1;
+    return costUsd;
+  };
 
   return {
     dailyBudgetUsd: budget,
     estimate: (usage, model) => estimateCostUsd(usage, resolve(model)),
-    record: (usage, model) => {
-      roll();
-      const cost = estimateCostUsd(usage, resolve(model));
-      spent += cost;
-      calls += 1;
-      return cost;
-    },
+    record: (usage, model) => add(estimateCostUsd(usage, resolve(model))),
+    recordUsd: (costUsd) => add(nonNegative(costUsd, 'costUsd')),
     spentToday: () => {
       roll();
       return spent;

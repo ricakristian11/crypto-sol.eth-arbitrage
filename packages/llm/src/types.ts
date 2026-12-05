@@ -23,7 +23,10 @@ export type Effort = (typeof EFFORTS)[number];
 export const PROVIDER_NAMES = ['anthropic', 'mock'] as const;
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
 
-/** Token counts of one request, as billed (`response.usage`). */
+/**
+ * Token counts of one request, as billed: `response.usage`, or the sum over `usage.iterations` when a
+ * server-side fallback made more than one attempt.
+ */
 export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;

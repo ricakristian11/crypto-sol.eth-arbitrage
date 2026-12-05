@@ -92,6 +92,20 @@ describe('CostMeter', () => {
     meter.ensureBudget(0.5);
   });
 
+  it('records an already priced amount as one call (multi-attempt responses, abandoned requests)', () => {
+    const meter = createCostMeter({ dailyBudgetUsd: 1, clock: () => Date.UTC(2026, 9, 31, 12) });
+    expect(meter.recordUsd(0.257)).toBe(0.257);
+    expect(meter.spentToday()).toBeCloseTo(0.257, 10);
+    expect(meter.callsToday()).toBe(1);
+    expect(() => meter.recordUsd(-0.01)).toThrow(RangeError);
+    expect(() => meter.recordUsd(Number.NaN)).toThrow(RangeError);
+    expect(meter.callsToday()).toBe(1);
+    // rates without an allow-list entry (a fallback-only serving model) can be estimated directly
+    expect(
+      meter.estimate(usage, { inputUsdPerMTok: 5, outputUsdPerMTok: 25, cacheReadUsdPerMTok: 0.5 }),
+    ).toBeCloseTo(0.019125, 10);
+  });
+
   it('validates its inputs', () => {
     expect(() => createCostMeter({ dailyBudgetUsd: Number.NaN })).toThrow(RangeError);
     expect(() => createCostMeter({ dailyBudgetUsd: -1 })).toThrow(RangeError);

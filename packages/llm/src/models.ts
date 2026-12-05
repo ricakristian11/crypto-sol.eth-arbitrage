@@ -17,13 +17,17 @@ export const MODEL_IDS = [
 ] as const;
 export type ModelId = (typeof MODEL_IDS)[number];
 
-export interface ModelInfo {
-  id: ModelId;
-  label: string;
-  tier: ModelTier;
+/** The per-token rates the cost meter needs (USD per million tokens). */
+export interface ModelPricing {
   inputUsdPerMTok: number;
   outputUsdPerMTok: number;
   cacheReadUsdPerMTok: number;
+}
+
+export interface ModelInfo extends ModelPricing {
+  id: ModelId;
+  label: string;
+  tier: ModelTier;
   /** Whether `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`) is sent for this model. */
   supportsServerFallback: boolean;
   notes: string;
@@ -119,6 +123,36 @@ export const MODELS: readonly ModelInfo[] = [
     asOf: PRICING_AS_OF,
   },
 ];
+
+/**
+ * Price-only rows for models that can serve a response through server-side `fallbacks` but are not
+ * selectable: the permitted fallback targets of the Opus and Fable models are `claude-opus-4-8` and
+ * `claude-opus-5`, and `claude-sonnet-5` for Sonnet 5.5 (the latter two are in `MODELS`).
+ */
+export const FALLBACK_ONLY_PRICING: Readonly<Record<string, ModelPricing>> = {
+  'claude-opus-4-8': { inputUsdPerMTok: 5, outputUsdPerMTok: 25, cacheReadUsdPerMTok: 0.5 },
+};
+
+/** The highest known rate per component: what a response from a model without a price row is charged. */
+export const CONSERVATIVE_PRICING: ModelPricing = [
+  ...MODELS,
+  ...Object.values(FALLBACK_ONLY_PRICING),
+].reduce<ModelPricing>(
+  (max, row) => ({
+    inputUsdPerMTok: Math.max(max.inputUsdPerMTok, row.inputUsdPerMTok),
+    outputUsdPerMTok: Math.max(max.outputUsdPerMTok, row.outputUsdPerMTok),
+    cacheReadUsdPerMTok: Math.max(max.cacheReadUsdPerMTok, row.cacheReadUsdPerMTok),
+  }),
+  { inputUsdPerMTok: 0, outputUsdPerMTok: 0, cacheReadUsdPerMTok: 0 },
+);
+
+/** Rates for any model that can appear in a response: allow-listed or fallback-only; else undefined. */
+export function findPricing(id: string): ModelPricing | undefined {
+  return (
+    findModel(id) ??
+    (Object.hasOwn(FALLBACK_ONLY_PRICING, id) ? FALLBACK_ONLY_PRICING[id] : undefined)
+  );
+}
 
 export function isAllowedModel(id: unknown): id is ModelId {
   return typeof id === 'string' && (MODEL_IDS as readonly string[]).includes(id);
