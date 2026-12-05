@@ -18,8 +18,8 @@ Paper trading only: no keys, no signing, nothing is ever sent to a chain.
 Environment: every variable, its default per `APP_ENV` and the prod rules are in
 `docs/ENVIRONMENTS.md`; `src/config.ts` parses them once with zod and fails fast with one aggregated
 message. Extra variables read here: `DATA_DIR` (root that `HISTORY_DIR`, `REPLAY_FILE` and
-`PATTERNS_FILE` must stay inside; default `data`), `PATTERNS_FILE` (JSON persistence of the pattern
-registry, empty = off), `WEB_DIST` (serve the built dashboard), `TRUST_PROXY` (ALB/VPC CIDRs),
+`PATTERNS_FILE` must stay inside; default `data`, and the other two default to `<DATA_DIR>/history`
+and `<DATA_DIR>/patterns.json`), `PATTERNS_FILE` (JSON persistence of the pattern registry, empty = off), `WEB_DIST` (serve the built dashboard), `TRUST_PROXY` (ALB/VPC CIDRs),
 `WS_MAX_CONNECTIONS` (100), `WS_MAX_CONNECTIONS_PER_IP` (5), `ALLOW_SIMULATED_IN_PROD`.
 `GET /api/config` is the redacted public view; keys never leave the process.
 
