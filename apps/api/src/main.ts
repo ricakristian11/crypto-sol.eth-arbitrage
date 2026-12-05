@@ -1,16 +1,17 @@
 /**
- * Process entry point: dotenv (quiet) → config → logger → server → listen; SIGTERM/SIGINT stop the
- * runtimes, close every socket and exit. Invalid configuration fails fast with the aggregated message.
+ * Process entry point: .env files (cwd, then the workspace root) → config → logger → server →
+ * listen; SIGTERM/SIGINT stop the runtimes, close every socket and exit. Invalid configuration fails
+ * fast with the aggregated message.
  */
-import { config as loadDotenv } from 'dotenv';
 import { ConfigError, bootSummary, loadConfig } from './config.js';
+import { loadEnvFiles, type EnvFileLabel } from './envFiles.js';
 import { createLogger } from './logger.js';
 import { buildServer } from './server.js';
 
-loadDotenv({ quiet: true });
-
 let config;
+let envFiles: EnvFileLabel[];
 try {
+  envFiles = loadEnvFiles();
   config = loadConfig(process.env);
 } catch (error) {
   console.error(error instanceof ConfigError ? error.message : String(error));
@@ -18,7 +19,7 @@ try {
 }
 
 const logger = createLogger(config);
-logger.info(bootSummary(config), 'api starting');
+logger.info(bootSummary(config, envFiles), 'api starting');
 
 const app = await buildServer(config, { logger });
 

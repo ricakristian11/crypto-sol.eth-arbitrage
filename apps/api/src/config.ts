@@ -561,10 +561,18 @@ export function publicConfig(
   };
 }
 
-/** What the boot log prints: no secret values, only whether a key is present (SECURITY §3.9). */
-export function bootSummary(config: AppConfig): Record<string, string | number | boolean> {
+/**
+ * What the boot log prints: no secret values, only whether a key is present (SECURITY §3.9).
+ * `envFiles` are the labels of the `.env` files that were read (`loadEnvFiles`), never their paths
+ * or contents; `none` means the configuration came from the process environment alone.
+ */
+export function bootSummary(
+  config: AppConfig,
+  envFiles: readonly string[] = [],
+): Record<string, string | number | boolean> {
   // No `env` here: the logger adds it to every line, and a second copy is a duplicate JSON key.
   return {
+    envFiles: envFiles.length === 0 ? 'none' : envFiles.join(', '),
     port: config.port,
     host: config.host,
     feeds: config.feeds.mode,

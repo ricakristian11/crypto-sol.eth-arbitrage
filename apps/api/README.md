@@ -9,7 +9,7 @@ Paper trading only: no keys, no signing, nothing is ever sent to a chain.
 
 | command                            | what it does                                                                    |
 | ---------------------------------- | ------------------------------------------------------------------------------- |
-| `pnpm --filter @arb/api dev`       | `tsx watch src/main.ts` (reads `.env`, `APP_ENV` defaults to `dev`)             |
+| `pnpm --filter @arb/api dev`       | `tsx watch src/main.ts` (reads `apps/api/.env`, then the root `.env`; dev)      |
 | `pnpm --filter @arb/api start:dev` | what `playwright.config.ts` runs: `tsx src/main.ts` (simulated feeds, mock LLM) |
 | `pnpm --filter @arb/api build`     | esbuild bundle → `dist/server.js` (workspace packages inlined, deps external)   |
 | `pnpm --filter @arb/api start`     | `node dist/server.js` (Docker image entry point)                                |

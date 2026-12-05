@@ -40,7 +40,9 @@ Non-goals: live execution, custody of funds, cross-chain bridging, MEV extractio
 │   ├── cdk/                       # AWS CDK app: VPC, ECS Fargate service per environment, secrets, logs, alarms
 │   └── docker/                    # Dockerfile (one image) + docker-compose for local runs
 ├── scripts/                       # backtest / validation CLI, fixture recorder
-└── data/                          # DATA_DIR: JSONL history, replay files, patterns.json (git-ignored)
+└── data/                          # DATA_DIR when the API runs from the root: JSONL history, replay files,
+                                   #   patterns.json (git-ignored). The default is relative to the API's working
+                                   #   directory: apps/api/data under `pnpm dev`, /app/data in the image
 ```
 
 Package names are scoped `@arb/*`. All packages are ESM, TypeScript strict, Node 22.
