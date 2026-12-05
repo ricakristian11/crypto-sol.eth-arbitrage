@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { opportunity, quote, snapshot } from './__fixtures__/market.js';
-import { evaluatePair } from './arbitrage.js';
+import { DEFAULT_MAX_QUOTE_AGE_MS, evaluatePair, findOpportunities } from './arbitrage.js';
 import { HistoryError } from './errors.js';
 import { History, executionRepriceTs, realizeExecution, realizeOutcome } from './history.js';
 import { createRng } from './rng.js';
+import type { VenueQuote } from './types.js';
 
 function filled(n: number, step = 1_000): History {
   const h = new History('solana', 1_000);
@@ -131,6 +132,76 @@ describe('realizeOutcome', () => {
     const out = realizeOutcome(h, opp, 2_000)!;
     expect(out.repriced.executionClass).toBe('inventory');
     expect(out.repriced.fees.rebalanceUsd).toBeCloseTo(0.3, 12);
+  });
+
+  it('treats a leg whose quote at the re-pricing time is older than the freshness bound as having no quote', () => {
+    // A stalled feed: binance froze at t = 10 000 while raydium moved to 101 by t = 14 500. The frozen
+    // quote is 4.5 s old, so the pair is still tradeable (limit 5 s on Solana), but one second later the
+    // same frozen quote is 5.5 s old: re-pricing against it booked the phantom spread as realised.
+    const frozen = quote('binance', 100, { feeBps: 0, ts: 10_000 });
+    const raydium = (mid: number, ts: number): VenueQuote =>
+      quote('raydium', mid, { feeBps: 0, networkFeeUsd: 0.01, ts });
+    const h = new History('solana', 100);
+    h.push({ chain: 'solana', ts: 10_000, quotes: [frozen, raydium(100, 10_000)] });
+    h.push({ chain: 'solana', ts: 14_500, quotes: [frozen, raydium(101, 14_500)] });
+    const [opp] = findOpportunities(h.quotesAt(14_500) ?? [], {
+      notionalUsd: 1_000,
+      rebalanceCostBps: 2,
+      maxQuoteAgeMs: DEFAULT_MAX_QUOTE_AGE_MS.solana,
+      now: 14_500,
+    });
+    if (opp === undefined) throw new Error('expected an opportunity');
+    expect(opp).toMatchObject({ buyVenue: 'binance', sellVenue: 'raydium', quoteAgeMs: 4_500 });
+    expect(opp.netBps).toBeGreaterThan(50);
+
+    h.push({ chain: 'solana', ts: 15_500, quotes: [frozen, raydium(101, 15_500)] });
+    // the frozen quote is too old to trade at 15 500 ...
+    expect(
+      findOpportunities(h.quotesAt(15_500) ?? [], {
+        notionalUsd: 1_000,
+        rebalanceCostBps: 2,
+        maxQuoteAgeMs: DEFAULT_MAX_QUOTE_AGE_MS.solana,
+        now: 15_500,
+      }),
+    ).toEqual([]);
+    // ... so it is also too old to settle or train against
+    expect(executionRepriceTs(h, opp, 1_000)).toBe(15_500);
+    expect(realizeOutcome(h, opp, 1_000)).toBeNull();
+    expect(realizeExecution(h, opp, 1_000)).toBeNull();
+    // the bound is a parameter: an explicit wider one restores the frozen re-pricing
+    const stale = realizeExecution(h, opp, 1_000, 6_000);
+    expect(stale?.buy.ts).toBe(10_000);
+    expect(stale?.realizedNetBps).toBeCloseTo(opp.netBps, 9);
+    expect(realizeOutcome(h, opp, 1_000, 5_500)).not.toBeNull(); // age == bound is still fresh
+    expect(realizeOutcome(h, opp, 1_000, 5_499)).toBeNull();
+    expect(() => realizeOutcome(h, opp, 1_000, -1)).toThrow(HistoryError);
+    expect(() => realizeOutcome(h, opp, 1_000, Number.NaN)).toThrow(HistoryError);
+
+    // had binance updated (to the new level), the same execution re-prices and the spread is gone
+    const live = new History('solana', 100);
+    live.push({ chain: 'solana', ts: 14_500, quotes: [frozen, raydium(101, 14_500)] });
+    live.push({
+      chain: 'solana',
+      ts: 15_500,
+      quotes: [quote('binance', 101, { feeBps: 0, ts: 15_500 }), raydium(101, 15_500)],
+    });
+    const repriced = realizeExecution(live, opp, 1_000);
+    expect(repriced?.buy.ts).toBe(15_500);
+    expect(repriced?.realizedNetBps).toBeLessThan(0);
+  });
+
+  it('the default freshness bound is per chain: a 12 s old Ethereum pool quote still re-prices', () => {
+    const uni = quote('uniswap-v3-500', 3_000, { chain: 'ethereum', ts: 100_000 });
+    const curve = quote('curve-tricrypto', 3_010, { chain: 'ethereum', ts: 100_000 });
+    const h = new History('ethereum', 100);
+    h.push({ chain: 'ethereum', ts: 100_000, quotes: [uni, curve] });
+    const opp = opportunity(uni, curve);
+    h.push({ chain: 'ethereum', ts: 112_000, quotes: [uni, curve] }); // pools did not move this block
+    expect(realizeExecution(h, opp, 12_000)?.sell.ts).toBe(100_000);
+    h.push({ chain: 'ethereum', ts: 131_000, quotes: [uni, curve] }); // 31 s without an update
+    expect(realizeOutcome(h, opp, 31_000)).toBeNull();
+    expect(realizeOutcome(h, opp, 30_000)).not.toBeNull();
+    expect(DEFAULT_MAX_QUOTE_AGE_MS).toEqual({ solana: 5_000, ethereum: 30_000 });
   });
 
   it('executionRepriceTs waits for the first sample after the send and realizeExecution uses it', () => {

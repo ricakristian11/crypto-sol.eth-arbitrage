@@ -223,6 +223,32 @@ describe('end-to-end simulated session (simulator → opportunities → history 
     TIMEOUT_MS * 2,
   );
 
+  it('skips training samples whose re-pricing would use a quote older than the freshness bound', () => {
+    // binance never updates after the first tick. Its pairs are tradeable while that quote is ≤ 5 s old
+    // (ticks 0–5); a candidate from tick 5 would be re-priced at tick 6 against the 6 s old quote. Such a
+    // sample used to be recorded with the frozen price as its realised outcome (the regression target).
+    const r = runSimulatedSession({
+      chain: 'solana',
+      seed: 42,
+      ticks: 120,
+      trainMinNetBps: -1e9,
+      maxTrainPerTick: 100,
+      profile: { venues: { binance: { staleProbPerTick: 1, staleTicksMax: 0 } } },
+    });
+    const withBinance = r.snapshots.filter(
+      (s) => s.buyVenue === 'binance' || s.sellVenue === 'binance',
+    );
+    expect(withBinance.length).toBeGreaterThan(0);
+    const lastUsable = DEFAULT_SESSION_START_TS + 4_000; // re-priced at +5 s: exactly the bound
+    expect(Math.max(...withBinance.map((s) => s.ts))).toBe(lastUsable);
+    // the other pairs keep producing samples for the whole run
+    const others = r.snapshots.filter((s) => s.buyVenue !== 'binance' && s.sellVenue !== 'binance');
+    expect(Math.max(...others.map((s) => s.ts))).toBeGreaterThan(
+      DEFAULT_SESSION_START_TS + 100_000,
+    );
+    expect(r.trades.every((t) => t.buyVenue !== 'binance' && t.sellVenue !== 'binance')).toBe(true);
+  });
+
   it(
     'walk-forward across 00:00 UTC: predictions stay within the range of the targets',
     () => {

@@ -211,6 +211,49 @@ describe('PaperEngine balances and accounting', () => {
     expect(trade!.status).toBe('failed');
     expect(trade!.realizedNetUsd).toBeCloseTo(-0.02, 12);
   });
+  it('fails (fees only) an execution whose leg is still the frozen quote, now older than the freshness bound', () => {
+    // binance stalled at T0 while raydium moved: tradeable at T0 + 4.5 s (quote 4.5 s old), but at the
+    // settle time the only binance quote is 5.5 s old. It used to be booked as a fill at the phantom price.
+    const e = engine();
+    const h = new History('solana', 100);
+    const frozen = quote('binance', 100, { feeBps: 0, ts: T0 });
+    const raydium = (mid: number, ts: number): VenueQuote =>
+      quote('raydium', mid, { feeBps: 0, networkFeeUsd: 0.01, ts });
+    h.push({ chain: 'solana', ts: T0, quotes: [frozen, raydium(100, T0)] });
+    e.observeMid(100, T0);
+    h.push({ chain: 'solana', ts: T0 + 4_500, quotes: [frozen, raydium(101, T0 + 4_500)] });
+    const opp = opportunity(frozen, raydium(101, T0 + 4_500), { now: T0 + 4_500 });
+    expect(opp.executionClass).toBe('inventory');
+    expect(opp.quoteAgeMs).toBe(4_500);
+    expect(opp.netUsd).toBeGreaterThan(5);
+    const before = e.state();
+    expect(e.consider(opp, PASS, T0 + 4_500)).toBe('scheduled');
+    h.push({ chain: 'solana', ts: T0 + 5_500, quotes: [frozen, raydium(101, T0 + 5_500)] });
+    const [trade] = e.settle(T0 + 5_500, h);
+    expect(trade?.status).toBe('failed');
+    expect(trade?.realizedNetUsd).toBeCloseTo(-0.01, 12); // the raydium leg's network fee only
+    expect(e.pendingCount).toBe(0);
+    const after = e.state();
+    expect(after.balances.raydium).toEqual(before.balances.raydium);
+    expect(after.balances.binance?.base).toBe(before.balances.binance?.base);
+    expect(after.balances.binance?.quote).toBe((before.balances.binance?.quote ?? 0n) - 10_000n);
+    expect(after.metrics.wins).toBe(0);
+
+    // the same send with a binance quote that did update settles as an ordinary (losing) inventory fill
+    const e2 = engine();
+    e2.observeMid(100, T0);
+    expect(e2.consider(opp, PASS, T0 + 4_500)).toBe('scheduled');
+    const h2 = new History('solana', 100);
+    h2.push({ chain: 'solana', ts: T0 + 4_500, quotes: [frozen, raydium(101, T0 + 4_500)] });
+    h2.push({
+      chain: 'solana',
+      ts: T0 + 5_500,
+      quotes: [quote('binance', 101, { feeBps: 0, ts: T0 + 5_500 }), raydium(101, T0 + 5_500)],
+    });
+    const [filled] = e2.settle(T0 + 5_500, h2);
+    expect(filled?.status).toBe('filled');
+    expect(filled?.realizedNetUsd).toBeLessThan(0);
+  });
 });
 
 describe('PaperEngine scheduling', () => {

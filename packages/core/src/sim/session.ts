@@ -1,7 +1,7 @@
 import { DEFAULT_MAX_QUOTE_AGE_MS, findOpportunities } from '../arbitrage.js';
 import { computeFeatures } from '../features/compute.js';
 import type { FeatureName, FeatureVector } from '../features/names.js';
-import { History, realizeExecution } from '../history.js';
+import { History, executionRepriceTs, realizeExecution } from '../history.js';
 import { parsePaperConfig, type PaperConfigInput } from '../paper/config.js';
 import { PaperEngine } from '../paper/engine.js';
 import { referenceMid } from '../quotes.js';
@@ -113,7 +113,10 @@ export function runSimulatedSession(opts: SessionOptions): SessionResult {
     for (const c of training) {
       const outcome = realizeExecution(history, c.opp, latencyMs);
       if (outcome === null) {
-        stillPending.push(c);
+        // Not observable yet: keep waiting. Observable but a leg has no fresh quote at the
+        // re-pricing time (a stalled venue): there is no honest target, so the sample is skipped.
+        const repriceTs = executionRepriceTs(history, c.opp, latencyMs);
+        if (repriceTs === null || now < repriceTs) stillPending.push(c);
         continue;
       }
       signal.addSample(c.features, outcome.realizedNetBps);

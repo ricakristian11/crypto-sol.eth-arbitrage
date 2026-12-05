@@ -251,7 +251,8 @@ export class PaperEngine {
           remaining.push(p);
           continue;
         }
-        // History reached the settle time but a leg has no quote: the execution cannot complete.
+        // History reached the settle time but a leg has no usable quote (none, or only one older
+        // than the chain's freshness bound, i.e. a stalled feed): the execution cannot complete.
         settled.push(
           this.finish(
             p,

@@ -187,7 +187,10 @@ input, and `VenueQuoteWireSchema` (API payloads, replay files) requires positive
   1. Opportunity passes the strategy gate (section 5).
   2. Wait `latencyMs` (`DEFAULT_PAPER_CHAIN_CONFIG` in `packages/core/src/paper/config.ts`: Solana 600 ms,
      Ethereum 12 000 ms = one block).
-  3. Re-price both legs from the feed history at `t + latency` (adverse selection).
+  3. Re-price both legs from the feed history at `t + latency` (adverse selection). A leg whose quote at that
+     time is older than `DEFAULT_MAX_QUOTE_AGE_MS` (a stalled feed keeps its last quote in the snapshot) counts
+     as having no quote: the execution is booked `failed` (network fees only) and the regression skips the
+     sample, so a stall is never settled or trained at the frozen price.
   4. Atomic (DEX→DEX): if the re-priced net ≤ 0 the transaction _reverts_: only the network fee is lost.
      Inventory (DEX↔CEX): both legs fill at the re-priced levels, win or lose; a leg the sell venue cannot
      fund fails (fees only).
