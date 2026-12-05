@@ -97,7 +97,7 @@ export function SignalMetrics({ signals }: { signals: SignalsWire }) {
   const m = signals.metrics;
   const fitted = signals.coefficients !== null;
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" data-testid="signals-metrics">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" data-testid="signals-metrics">
       <StatTile
         label="OOS hit rate"
         value={fmtPct(fitted && m.n > 0 ? m.oosHitRate : null)}

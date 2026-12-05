@@ -12,7 +12,7 @@ How to run each level yourself is in [TESTING.md](TESTING.md).
 | Static gate                   | `pnpm typecheck`, `pnpm lint`, `pnpm format:check`                                                    | pass                                                 |
 | Unit and integration          | `pnpm test` (core, feeds, llm, api, web, infra/cdk, scripts)                                          | 87 files, 708 tests pass; 7 opt-in live skipped      |
 | Build                         | `pnpm build` (tsc for the packages, esbuild for the API, Vite for the dashboard)                      | pass                                                 |
-| Browser end to end            | `pnpm test:e2e` (Chromium, real API and dashboard, simulated feeds)                                   | 6 specs, 16 tests pass, no retries                   |
+| Browser end to end            | `pnpm test:e2e` (Chromium, real API and dashboard, simulated feeds)                                   | 6 specs, 17 tests pass, no retries                   |
 | API black box, dev            | every REST route, error code and WebSocket close code of ARCHITECTURE §6 against a running server     | 52 of 52 checks                                      |
 | API black box, prod build     | the same against `node dist/server.js` with `APP_ENV=prod` (LLM routes 403, package not loaded, HSTS) | 46 of 46 checks                                      |
 | Live venues                   | `LIVE_FEEDS=1` smoke suite against the real exchanges, pools and RPC nodes                            | 6 of 6 after two fixes (§2.1)                        |
