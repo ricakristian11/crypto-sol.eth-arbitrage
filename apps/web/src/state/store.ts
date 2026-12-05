@@ -39,6 +39,8 @@ export interface ChainSlice {
   patterns: PatternWire[];
   signals: SignalsWire | null;
   feeds: FeedStatusWire[];
+  /** Server time of `feeds`: the envelope ts of a snapshot / feed_status, or `health.ts`. */
+  feedsTs: number | null;
   priceHistory: PriceRow[];
   lastTs: number | null;
 }
@@ -102,6 +104,7 @@ export function emptyChainSlice(): ChainSlice {
     patterns: [],
     signals: null,
     feeds: [],
+    feedsTs: null,
     priceHistory: [],
     lastTs: null,
   };
@@ -213,6 +216,7 @@ export function applyEnvelope(slice: ChainSlice, envelope: WsEnvelope): ChainSli
         patterns: p.patterns,
         signals: p.signals,
         feeds: p.feeds,
+        feedsTs: envelope.ts,
         priceHistory: pushPriceRow(slice.priceHistory, envelope.ts, p.quotes),
         lastTs,
       };
@@ -236,7 +240,7 @@ export function applyEnvelope(slice: ChainSlice, envelope: WsEnvelope): ChainSli
         lastTs,
       };
     case 'feed_status':
-      return { ...slice, feeds: envelope.payload, lastTs };
+      return { ...slice, feeds: envelope.payload, feedsTs: envelope.ts, lastTs };
     case 'patterns':
       return { ...slice, patterns: envelope.payload, lastTs };
     case 'signals':
@@ -262,13 +266,15 @@ export function reduce(state: AppState, action: Action): AppState {
     case 'config':
       return { ...state, config: action.config };
     case 'health': {
-      // Health carries feed statuses per chain; use them when no feed_status envelope arrived yet.
+      // Health carries the feed statuses of every chain and is the only source of them while the
+      // socket is down (REST fallback polling), so it replaces what the slice holds unless a
+      // snapshot / feed_status envelope with a later server time already did.
       const chains = { ...state.chains };
       for (const chain of CHAINS) {
         const entry = action.health.chains[chain];
         const slice = chains[chain];
-        if (entry !== undefined && slice.feeds.length === 0 && entry.feeds.length > 0) {
-          chains[chain] = { ...slice, feeds: entry.feeds };
+        if (entry !== undefined && (slice.feedsTs === null || action.health.ts >= slice.feedsTs)) {
+          chains[chain] = { ...slice, feeds: entry.feeds, feedsTs: action.health.ts };
         }
       }
       return { ...state, health: action.health, chains };
