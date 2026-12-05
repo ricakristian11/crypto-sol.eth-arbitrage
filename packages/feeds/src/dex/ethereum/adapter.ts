@@ -94,6 +94,7 @@ export class EthereumDexAdapter implements FeedAdapter {
   private abort = new AbortController();
   private health: FeedHealth = 'down';
   private lastTs: number | null = null;
+  private statusMessage = '';
   private referenceMid: number | null = null;
 
   constructor(private readonly options: EthereumDexAdapterOptions) {
@@ -194,9 +195,7 @@ export class EthereumDexAdapter implements FeedAdapter {
     const feeState = await this.rpc(() => fetchEthereumFeeState(client, this.clock.now()));
     this.sink?.onNetworkFee(feeState);
     const mid = this.referenceMid ?? (await this.bootstrapMid());
-    const results = await this.rpc(() =>
-      Promise.all(this.venues.map((venue) => this.quoteVenue(venue, mid))),
-    );
+    const { results, failed } = await this.rpc(() => this.quoteVenues(mid));
     const now = this.clock.now();
     const mids: number[] = [];
     for (const result of results) {
@@ -207,7 +206,44 @@ export class EthereumDexAdapter implements FeedAdapter {
     }
     this.referenceMid = medianNumber(mids) ?? this.referenceMid;
     this.lastTs = now;
-    this.emitStatus('live', 'ok');
+    this.emitStatus('live', failed.length === 0 ? 'ok' : `no quote from ${failed.join(', ')}`);
+  }
+
+  /**
+   * Quotes every venue in one rate-limited round. Multicall3 reports failures per call, so a revert
+   * in one venue (Sushi `getAmountsOut`, Curve `get_dy`) must not discard the others: the venues
+   * that answered are returned, each failure is logged, and the round only rejects (and is retried
+   * by `rpc`) when no venue answered at all.
+   */
+  private async quoteVenues(
+    mid: number,
+  ): Promise<{ results: VenueResult[]; failed: EthereumDexVenue[] }> {
+    const settled = await Promise.allSettled(
+      this.venues.map((venue) => this.quoteVenue(venue, mid)),
+    );
+    const results: VenueResult[] = [];
+    const failed: EthereumDexVenue[] = [];
+    let firstError: unknown;
+    settled.forEach((outcome, i) => {
+      const venue = this.venues[i];
+      if (venue === undefined) return;
+      if (outcome.status === 'fulfilled') {
+        results.push(outcome.value);
+        return;
+      }
+      failed.push(venue);
+      firstError ??= outcome.reason;
+    });
+    if (results.length === 0) throw firstError;
+    settled.forEach((outcome, i) => {
+      if (outcome.status === 'rejected') {
+        this.logger.warn(
+          { adapter: this.id, venue: this.venues[i], err: errorMessage(outcome.reason) },
+          'ethereum venue quote failed',
+        );
+      }
+    });
+    return { results, failed };
   }
 
   /** First tick only: size the sell legs from a USDC→WETH quote on the deepest venue. */
@@ -272,8 +308,9 @@ export class EthereumDexAdapter implements FeedAdapter {
   }
 
   private emitStatus(health: FeedHealth, message: string): void {
-    if (health === this.health && health === 'live') return;
+    if (health === this.health && health === 'live' && message === this.statusMessage) return;
     this.health = health;
+    this.statusMessage = message;
     const status: FeedStatus = {
       id: this.id,
       chain: 'ethereum',

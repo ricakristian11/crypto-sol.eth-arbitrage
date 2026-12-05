@@ -320,7 +320,9 @@ this package never reads `process.env`) into adapters per chain and mode. Adapte
   publishes impact-inclusive overrides through `SolanaDexShared` that the on-chain adapter uses for two cycles.
 - **Ethereum DEX adapter** (`ethereum-dex`): viem `simulateContract`/`readContract` (batched via Multicall3) to Uniswap
   V3 QuoterV2 for the 500 and 3000 tiers, Sushiswap V2 `getAmountsOut`, Curve TricryptoUSDC `get_dy`; one poll per
-  12 s block plus `getFeeHistory(10 blocks, p50)` for the gas model. RPC transport is viem `http()` for one URL or
+  12 s block plus `getFeeHistory(10 blocks, p50)` for the gas model. Venues fail independently: a venue whose
+  call reverts is skipped for that poll and named in the adapter's status message while the others still quote;
+  the adapter reports `down` only when no venue answers. RPC transport is viem `http()` for one URL or
   `fallback()` over the comma-separated `ETH_RPC_URL` list (default `https://ethereum-rpc.publicnode.com`; the CDK
   stacks add `eth.drpc.org`); `http:` URLs are allowed in dev only.
 - **Simulated feed** (`simulated`): seeded core `MarketSimulator` on the injected clock (GBM fair price with
