@@ -28,16 +28,37 @@ export interface ReplayAdapterOptions {
   logger?: Logger;
 }
 
-/** Reads a JSONL history file; blank lines are skipped, invalid lines throw FeedParseError. */
+/**
+ * A file-system error as it may reach a feed status: the file's base name and the error code only.
+ * The raw message (`ENOENT: no such file or directory, stat '/abs/path'`) carries the absolute
+ * server path, and feed status messages are public through `/api/health` and the WebSocket.
+ */
+function unreadable(file: string, error: unknown): FeedParseError {
+  const code =
+    error instanceof Error && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : 'read failed';
+  return new FeedParseError(`replay file ${path.basename(file)} unreadable: ${code}`);
+}
+
+/**
+ * Reads a JSONL history file; blank lines are skipped. A file that cannot be read or an invalid
+ * line throws a FeedParseError that names the file by its base name only.
+ */
 export async function loadSnapshots(
   file: string,
   maxBytes = DEFAULT_REPLAY_MAX_BYTES,
 ): Promise<MarketSnapshot[]> {
-  const stat = await fs.stat(file);
-  if (stat.size > maxBytes) {
-    throw new FeedParseError(`replay file larger than ${String(maxBytes)} bytes`);
+  let text: string;
+  try {
+    const stat = await fs.stat(file);
+    if (stat.size > maxBytes) {
+      throw new FeedParseError(`replay file larger than ${String(maxBytes)} bytes`);
+    }
+    text = await fs.readFile(file, 'utf8');
+  } catch (error) {
+    throw error instanceof FeedParseError ? error : unreadable(file, error);
   }
-  const text = await fs.readFile(file, 'utf8');
   const snapshots: MarketSnapshot[] = [];
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
@@ -104,7 +125,15 @@ export class ReplayAdapter implements FeedAdapter {
   async start(sink: FeedSink): Promise<void> {
     if (this.sink !== null) return;
     this.sink = sink;
-    const all = await loadSnapshots(this.file, this.options.maxBytes);
+    let all: MarketSnapshot[];
+    try {
+      all = await loadSnapshots(this.file, this.options.maxBytes);
+    } catch (error) {
+      // Release the sink, otherwise the manager's restart would hit the guard above and return
+      // without loading: one transient error at boot would leave replay dead for good.
+      if (this.sink === sink) this.sink = null;
+      throw error;
+    }
     this.snapshots = all.filter((s) => s.chain === this.chain).sort((a, b) => a.ts - b.ts);
     if (this.sink !== sink) return; // stopped while loading
     if (this.snapshots.length === 0) {

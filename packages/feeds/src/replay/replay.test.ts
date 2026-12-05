@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { MarketSnapshot, VenueQuote } from '@arb/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FeedConfigError, FeedParseError } from '../errors.js';
+import { FeedManager } from '../manager.js';
 import { createFakeClock, FAKE_CLOCK_START_TS, settle } from '../testing/fakeClock.js';
 import { createRecordingSink } from '../testing/fakeSink.js';
 import { snapshotFromLine, snapshotToLine } from './jsonl.js';
@@ -152,6 +153,46 @@ describe('HistoryRecorder + ReplayAdapter', () => {
     expect(ethSink.quotes).toHaveLength(0);
     expect(ethSink.lastStatus()?.health).toBe('down');
     await settle(2);
+  });
+
+  it('retries a failed first load on restart and never puts the server path in a status', async () => {
+    const dir = await tempDir();
+    const file = path.join(dir, 'late.jsonl'); // does not exist yet
+    const clock = createFakeClock();
+    const adapter = new ReplayAdapter('solana', { file, root: dir, clock });
+    const manager = new FeedManager('solana', {
+      env: 'dev',
+      mode: 'replay',
+      fallback: 'none',
+      adapters: () => [adapter],
+      clock,
+      random: () => 0, // restart delay 0: the next clock step retries
+    });
+    await manager.start();
+    const messages = (): string[] => manager.snapshot().statuses.map((s) => s.message ?? '<none>');
+    expect(new Set(messages())).toEqual(new Set(['replay file late.jsonl unreadable: ENOENT']));
+    // The restart really loads again: still missing, still reported, still retried.
+    await clock.advanceAsync(1_000, 500);
+    await settle();
+    expect(manager.snapshot().quotes).toHaveLength(0);
+    expect(messages().every((m) => !m.includes(dir) && m.includes('ENOENT'))).toBe(true);
+    const t0 = clock.now();
+    await writeFile(
+      file,
+      [snapshot(t0, 150), snapshot(t0 + 1_000, 151), snapshot(t0 + 2_000, 152)]
+        .map(snapshotToLine)
+        .join('\n'),
+    );
+    for (let i = 0; i < 40 && adapter.emittedCount === 0; i += 1) {
+      await clock.advanceAsync(1, 1);
+      await settle(5);
+    }
+    expect(adapter.emittedCount).toBe(1);
+    const snap = manager.snapshot();
+    expect(snap.dataSource).toBe('replay');
+    expect(snap.quotes.map((q) => q.venue)).toEqual(['binance', 'raydium']);
+    expect(snap.statuses.find((s) => s.id === 'binance')).toMatchObject({ health: 'live' });
+    await manager.stop();
   });
 
   it('refuses paths outside the root and reports the line of a corrupt record', async () => {
