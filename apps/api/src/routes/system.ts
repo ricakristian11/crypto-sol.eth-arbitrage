@@ -1,6 +1,6 @@
-/** GET /api/health, GET /api/config, GET|PUT /api/chain. */
+/** GET /api/health (503 when not ok), GET /api/config, GET|PUT /api/chain. */
 import { ChainWireSchema, type ChainWire, type HealthWire, type PublicConfigWire } from '@arb/core';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { publicConfig } from '../config.js';
 import { chainFromQuery, type RouteContext } from './context.js';
 import { validate } from './validate.js';
@@ -8,7 +8,12 @@ import { validate } from './validate.js';
 const ChainBodySchema = ChainWireSchema.strict();
 
 export function registerSystemRoutes(app: FastifyInstance, ctx: RouteContext): void {
-  app.get('/api/health', (): HealthWire => ctx.orchestrator.health());
+  // Same body either way; the status is what Docker's HEALTHCHECK and the ALB look at (`r.ok`).
+  app.get('/api/health', (_request, reply: FastifyReply): HealthWire => {
+    const health = ctx.orchestrator.health();
+    if (!health.ok) void reply.code(503);
+    return health;
+  });
 
   app.get('/api/config', (): PublicConfigWire =>
     publicConfig(ctx.config, {

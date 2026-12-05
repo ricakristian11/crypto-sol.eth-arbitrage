@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CANDIDATE_PATTERN, PAPER_STATE, PATTERN, SOLANA_QUOTES } from '../__fixtures__/wire.js';
+import {
+  CANDIDATE_PATTERN,
+  PAPER_STATE,
+  PATTERN,
+  SOLANA_QUOTES,
+  health,
+} from '../__fixtures__/wire.js';
 import { jsonResponse, stubFetch } from '../test/helpers.js';
 import {
   errorMessageFrom,
+  getHealth,
   getPaperTrades,
   getPrices,
   parseMineResult,
@@ -64,6 +71,32 @@ describe('request helpers', () => {
       ok: false,
       error: { status: 502, message: 'HTTP 502 from /api/prices?chain=solana' },
     });
+  });
+
+  it('reads the health report from a 503 (tick loop stalled) but not from any other 503', async () => {
+    // The API answers 503 with the full HealthWire when a chain stopped ticking: the dashboard must
+    // keep its feed statuses instead of showing "HTTP 503".
+    const stalled = health({ ok: false });
+    stubFetch({ '/api/health': () => jsonResponse(stalled, 503) });
+    expect(await getHealth()).toEqual({ ok: true, data: stalled });
+
+    // A 503 that is not a health report (server closing, proxy) is still an error.
+    stubFetch({
+      '/api/health': () =>
+        jsonResponse({ statusCode: 503, error: 'Service Unavailable', message: 'closing' }, 503),
+    });
+    expect(await getHealth()).toEqual({
+      ok: false,
+      error: { status: 503, message: 'Service Unavailable' },
+    });
+    stubFetch({ '/api/health': () => new Response('<html>', { status: 503 }) });
+    expect(await getHealth()).toEqual({
+      ok: false,
+      error: { status: 503, message: 'HTTP 503 from /api/health' },
+    });
+    // Other statuses never count as a payload, whatever the body.
+    stubFetch({ '/api/health': () => jsonResponse(stalled, 500) });
+    expect((await getHealth()).ok).toBe(false);
   });
 
   it('reports network failures and non-JSON success bodies', async () => {

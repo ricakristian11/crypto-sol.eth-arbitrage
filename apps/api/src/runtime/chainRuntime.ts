@@ -142,6 +142,7 @@ export class ChainRuntime {
   private timer: TimerHandle | null = null;
   private ticks = 0;
   private lastTs = Number.NEGATIVE_INFINITY;
+  private lastOkAt: number | null = null;
   private training: TrainingCandidate[] = [];
   private snapshotsRing: OpportunitySnapshot[] = [];
   private readonly lastOppTs = new Map<string, number>();
@@ -197,6 +198,14 @@ export class ChainRuntime {
 
   get isRunning(): boolean {
     return this.timer !== null;
+  }
+
+  /**
+   * Clock time at which the last tick ran to completion, or null before the first one. A tick that
+   * throws does not move it, which is what `/api/health` uses to tell a stuck loop from a live one.
+   */
+  get lastTickCompletedAt(): number | null {
+    return this.lastOkAt;
   }
 
   get latencyMs(): number {
@@ -316,6 +325,8 @@ export class ChainRuntime {
       trades,
     };
     this.emitter.emit('tick', result);
+    // Wall time, not `now`: callers may pass any timestamp, liveness is about when this ran.
+    this.lastOkAt = this.clock.now();
     return result;
   }
 

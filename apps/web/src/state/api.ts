@@ -95,6 +95,11 @@ export interface RequestInitLike {
   method?: 'GET' | 'PUT' | 'POST' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
+  /**
+   * Non-2xx statuses whose body may still be the resource: it is used when it passes the parser,
+   * otherwise the response is the HTTP error it looks like.
+   */
+  payloadStatuses?: readonly number[];
 }
 
 export async function request<T>(
@@ -132,6 +137,10 @@ export async function request<T>(
     }
   }
   if (!res.ok) {
+    if (init.payloadStatuses?.includes(res.status) === true) {
+      const payload = parser.safeParse(json);
+      if (payload.success) return { ok: true, data: payload.data };
+    }
     return fail(res.status, errorMessageFrom(json) ?? `HTTP ${String(res.status)} from ${path}`);
   }
   const parsed = parser.safeParse(json);
@@ -148,8 +157,13 @@ function withChain(path: string, chain: Chain, extra: Record<string, string> = {
 
 // ---- endpoints ----
 
+/**
+ * The API answers 503 with the full report (`ok: false`) when a chain's tick loop has stalled, so
+ * the container is replaced. That is still a health report: the dashboard keeps showing the feed
+ * statuses it carries instead of an "HTTP 503" error.
+ */
 export const getHealth = (signal?: AbortSignal): Promise<ApiResult<HealthWire>> =>
-  request('/api/health', HealthWireSchema, { signal });
+  request('/api/health', HealthWireSchema, { signal, payloadStatuses: [503] });
 
 export const getConfig = (signal?: AbortSignal): Promise<ApiResult<PublicConfigWire>> =>
   request('/api/config', PublicConfigWireSchema, { signal });

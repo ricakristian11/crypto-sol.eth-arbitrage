@@ -66,6 +66,11 @@ export function wireDataSource(source: DataSource): 'live' | 'simulated' | 'mixe
   return source === 'replay' ? 'simulated' : source;
 }
 
+/** A chain is stalled when it has not completed a tick for this long (ARCHITECTURE §6). */
+export function tickStallAfterMs(tickIntervalMs: number): number {
+  return Math.max(3 * tickIntervalMs, 5_000);
+}
+
 export class Orchestrator {
   readonly config: AppConfig;
   readonly patterns: PatternRegistry;
@@ -271,10 +276,20 @@ export class Orchestrator {
     };
   }
 
+  /**
+   * `ok` means started and every chain's tick loop is alive: once a chain has completed its first
+   * tick, the next one must complete within `tickStallAfterMs`. ChainRuntime catches and logs tick
+   * errors, so without this a loop that throws on every cycle would look healthy for ever.
+   */
   health(): HealthWire {
     const now = this.clock.now();
+    const stallAfterMs = tickStallAfterMs(this.config.tickIntervalMs);
+    const ticking = CHAINS.every((chain) => {
+      const last = this.runtimes[chain].lastTickCompletedAt;
+      return last === null || now - last <= stallAfterMs;
+    });
     return {
-      ok: this.started,
+      ok: this.started && ticking,
       env: this.config.env,
       ts: now,
       uptimeSec: this.started ? Math.max(0, (now - this.startedAt) / 1000) : 0,
