@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { quote, snapshot } from '../__fixtures__/market.js';
 import { UnknownVenueError } from '../errors.js';
 import { History } from '../history.js';
+import { createRng } from '../rng.js';
 import { DEFAULT_NOTIONAL_USD, SECS_SINCE_LAST_OPP_CAP, computeFeatures } from './compute.js';
 import { FEATURE_NAMES } from './names.js';
 
@@ -43,6 +44,51 @@ describe('computeFeatures', () => {
     expect(f.lr_pred_bps).toBe(7);
     expect(Object.keys(f).sort()).toEqual([...FEATURE_NAMES].sort());
     expect(DEFAULT_NOTIONAL_USD).toBe(1_000);
+  });
+
+  it('spread_z_20 is exactly 0 on a constant spread series (no float-noise ±1)', () => {
+    // 20 identical spreads: sum / 20 is often one ulp off the value, so every deviation is the same
+    // tiny non-zero number, the std equals its absolute value and the z-score came out as ±1.
+    // A constant spread is the normal quiet state of Ethereum DEX↔DEX pairs (one update per block).
+    const rng = createRng(20_260_101);
+    const seen = new Set<number>();
+    for (let k = 0; k < 300; k += 1) {
+      const h = new History('ethereum', 64);
+      const uni = quote('uniswap-v3-500', rng.uniform(2_900, 3_100), {
+        chain: 'ethereum',
+        networkFeeUsd: 1.2,
+        ts: NOW - 24_000,
+      });
+      const curve = quote('curve-tricrypto', rng.uniform(2_900, 3_100), {
+        chain: 'ethereum',
+        networkFeeUsd: 1.6,
+        ts: NOW - 24_000,
+      });
+      for (let i = 24; i >= 0; i -= 1)
+        h.push({ chain: 'ethereum', ts: NOW - i * 1_000, quotes: [uni, curve] });
+      const f = computeFeatures(h, 'uniswap-v3-500->curve-tricrypto', NOW);
+      expect(f).not.toBeNull();
+      seen.add(f?.spread_z_20 ?? Number.NaN);
+      expect(f?.vol_20).toBe(0);
+    }
+    expect([...seen]).toEqual([0]);
+  });
+
+  it('spread_z_20 still reports a small but real deviation', () => {
+    // 19 samples at 10 bps and a last one 0.001 bps higher: z = √19 exactly as for any single outlier.
+    const h = new History('solana', 64);
+    for (let i = 19; i >= 0; i -= 1) {
+      const ts = NOW - i * 1_000;
+      const spreadBps = i === 0 ? 10.001 : 10;
+      h.push(
+        snapshot(ts, [
+          quote('raydium', 100, { feeBps: 0, ts }),
+          quote('orca', 100 * (1 + spreadBps / 10_000), { feeBps: 0, ts }),
+        ]),
+      );
+    }
+    const f = computeFeatures(h, 'raydium->orca', NOW);
+    expect(f?.spread_z_20).toBeCloseTo(Math.sqrt(19), 3);
   });
 
   it('vol_20 is the population std of 1-sample mid returns in bps', () => {

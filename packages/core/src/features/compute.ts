@@ -23,6 +23,8 @@ export const SECS_SINCE_LAST_OPP_CAP = 3_600;
 const STATS_WINDOW = 20;
 const MEAN_WINDOW = 5;
 const DEFAULT_LOOKBACK = 120;
+/** A spread std below this fraction of max(1, |mean|) is float noise on a constant series. */
+const ZERO_STD_REL_TOL = 1e-9;
 
 interface PairSample {
   ts: number;
@@ -105,7 +107,13 @@ export function computeFeatures(
   const spreads20 = recent20.map((s) => s.spreadBps);
   const spreads5 = samples.slice(-MEAN_WINDOW).map((s) => s.spreadBps);
   const sd20 = std(spreads20);
-  const spreadZ = sd20 === 0 ? 0 : (current.spreadBps - mean(spreads20)) / sd20;
+  const mean20 = mean(spreads20);
+  // Relative tolerance, not `=== 0`: the mean of N identical values is often one ulp off the value,
+  // which makes the std a tiny non-zero number and the z-score exactly ±1 on a constant series.
+  const spreadZ =
+    sd20 <= ZERO_STD_REL_TOL * Math.max(1, Math.abs(mean20))
+      ? 0
+      : (current.spreadBps - mean20) / sd20;
 
   const prev1 = samples[samples.length - 2];
   const ret1 = prev1 === undefined ? 0 : (current.mid / prev1.mid - 1) * 10_000;
