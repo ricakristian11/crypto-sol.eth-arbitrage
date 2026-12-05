@@ -97,8 +97,9 @@ Each package has its own README with commands, endpoints or module maps.
 ## Environments
 
 `APP_ENV=dev|beta|prod`. Dev and beta can pick any model in the allow-list (`claude-opus-5-5` default,
-`claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`) and run the
-miner; prod never loads the LLM package and runs the ridge-regression gate only. See
+`claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, and the previous generation `claude-fable-5-1`,
+`claude-opus-5`, `claude-sonnet-5`) and run the miner; prod never loads the LLM package and runs the
+ridge-regression gate only. See
 [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md).
 
 ## Key tradeoffs (full table in [docs/ARCHITECTURE.md §11](docs/ARCHITECTURE.md#11-design-tradeoffs))

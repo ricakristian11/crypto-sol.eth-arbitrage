@@ -5,16 +5,17 @@ digest, returning candidate `PatternRule`s that core validates and backtests. Th
 anything. Prod never imports this package (the API gates it with a dynamic import; `llmAllowedFor(appEnv)`
 is the only env-aware helper here). Paper trading only: no keys, no signing, no transactions.
 
-## Models (allow-list, prices as of 2026-10, USD per MTok: input / output / cache read)
+## Models (allow-list, prices as of 2026-11, USD per MTok: input / output / cache read)
 
-| id                  | tier   | price              | server fallback | notes                                           |
-| ------------------- | ------ | ------------------ | --------------- | ----------------------------------------------- |
-| `claude-opus-5-5`   | opus   | 4 / 20 / 0.20      | yes             | default; effort set explicitly (default medium) |
-| `claude-sonnet-5-5` | sonnet | 2 / 10 / 0.10      | yes             | faster, cheaper                                 |
-| `claude-haiku-5-5`  | haiku  | 0.10 / 0.50 / 0.01 | **no**          | cheapest; a refusal stays refused               |
-| `claude-fable-5-1`  | fable  | 10 / 50 / 0.25     | yes             | opt-in; 30-day data retention required          |
-| `claude-opus-5`     | opus   | 5 / 25 / 0.50      | yes             | previous generation                             |
-| `claude-sonnet-5`   | sonnet | 2 / 10 / 0.20      | no              | previous generation                             |
+| id                  | tier   | price              | server fallback | notes                                                |
+| ------------------- | ------ | ------------------ | --------------- | ---------------------------------------------------- |
+| `claude-opus-5-5`   | opus   | 4 / 20 / 0.20      | yes             | default; effort set explicitly (default medium)      |
+| `claude-sonnet-5-5` | sonnet | 2 / 10 / 0.10      | yes             | faster, cheaper                                      |
+| `claude-haiku-5-5`  | haiku  | 0.10 / 0.50 / 0.01 | **no**          | cheapest; a refusal stays refused                    |
+| `claude-fable-5-2`  | fable  | 8 / 40 / 0.20      | yes             | most capable, opt-in; 30-day data retention required |
+| `claude-fable-5-1`  | fable  | 10 / 50 / 0.25     | yes             | previous generation; 30-day data retention required  |
+| `claude-opus-5`     | opus   | 5 / 25 / 0.50      | yes             | previous generation                                  |
+| `claude-sonnet-5`   | sonnet | 2 / 10 / 0.20      | no              | previous generation                                  |
 
 Cache writes are billed at 1.25x input. `MODELS`, `DEFAULT_MODEL`, `isAllowedModel`, `getModel`.
 

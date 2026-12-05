@@ -401,7 +401,8 @@ every evaluated opportunity becomes a sample once its re-priced outcome is obser
   30 ticks). A rule is **activated** only if `n ≥ LLM_MIN_SAMPLES` (20) and `avgNetBps > 0`; otherwise it stays
   a candidate with its score and reason visible in the UI; a manually deactivated rule stays off.
 - Models: an allow-list with pricing (`packages/llm/src/models.ts`: `claude-opus-5-5` default, `claude-sonnet-5-5`,
-  `claude-haiku-5-5`, `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`). Dev/beta pick per request
+  `claude-haiku-5-5`, `claude-fable-5-2`, and the previous generation `claude-fable-5-1`, `claude-opus-5`,
+  `claude-sonnet-5`). Dev/beta pick per request
   (`POST /api/patterns/mine { model }`), per session (`PUT /api/models/selected`) or at boot (`LLM_MODEL`). A cost
   meter converts usage to USD and enforces `LLM_DAILY_BUDGET_USD` (reset at 00:00 UTC). One run is in flight at a
   time; `LLM_MINE_INTERVAL_MIN > 0` mines both chains periodically.
