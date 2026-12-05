@@ -53,9 +53,10 @@ export const MODELS: readonly ModelInfo[] = [
     tier: 'sonnet',
     inputUsdPerMTok: 2,
     outputUsdPerMTok: 10,
-    cacheReadUsdPerMTok: 0.2,
+    cacheReadUsdPerMTok: 0.1,
     supportsServerFallback: true,
-    notes: 'Faster and cheaper than Opus; adaptive thinking on by default.',
+    notes:
+      'Faster and cheaper than Opus; adaptive thinking on by default. Cache reads cost half of Sonnet 5.',
     asOf: PRICING_AS_OF,
   },
   {

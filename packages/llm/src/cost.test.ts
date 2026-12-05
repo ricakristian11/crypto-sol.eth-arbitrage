@@ -18,6 +18,10 @@ describe('cost estimate', () => {
     expect(estimateCostUsd(usage, getModel('claude-haiku-5-5'))).toBeCloseTo(0.0003825, 12);
     // fable 5.1: 1000*10 + 500*50 + 2000*0.25 + 100*10*1.25 = 10000 + 25000 + 500 + 1250
     expect(estimateCostUsd(usage, getModel('claude-fable-5-1'))).toBeCloseTo(0.03675, 10);
+    // sonnet 5.5 reads the cache at $0.10/MTok (half of Sonnet 5): 1000*2 + 500*10 + 2000*0.10 + 100*2*1.25
+    expect(estimateCostUsd(usage, getModel('claude-sonnet-5-5'))).toBeCloseTo(0.00745, 10);
+    // sonnet 5: same prices except cache reads at $0.20/MTok
+    expect(estimateCostUsd(usage, getModel('claude-sonnet-5'))).toBeCloseTo(0.00765, 10);
     expect(estimateCostUsd(zeroUsage(), getModel('claude-opus-5'))).toBe(0);
     expect(() =>
       estimateCostUsd({ ...usage, outputTokens: -1 }, getModel('claude-opus-5-5')),

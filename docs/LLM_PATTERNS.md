@@ -34,7 +34,7 @@ allow-list below, structured outputs, refusal handling, cost meter.
 | id                  | tier   | price              | server fallback | notes                                                                                                       |
 | ------------------- | ------ | ------------------ | --------------- | ----------------------------------------------------------------------------------------------------------- |
 | `claude-opus-5-5`   | opus   | 4 / 20 / 0.20      | yes             | **default**; adaptive thinking, default effort `medium`, so the miner sets `LLM_EFFORT` (`high`) explicitly |
-| `claude-sonnet-5-5` | sonnet | 2 / 10 / 0.20      | yes             | faster, cheaper                                                                                             |
+| `claude-sonnet-5-5` | sonnet | 2 / 10 / 0.10      | yes             | faster, cheaper                                                                                             |
 | `claude-haiku-5-5`  | haiku  | 0.10 / 0.50 / 0.01 | **no**          | cheapest, good for frequent re-mining; prices for prompts ≤ 100K tokens; a refusal stays refused            |
 | `claude-fable-5-1`  | fable  | 10 / 50 / 0.25     | yes             | most capable, opt-in; thinking always on; organisation with 30-day data retention required                  |
 | `claude-opus-5`     | opus   | 5 / 25 / 0.50      | yes             | previous generation, kept for comparison                                                                    |

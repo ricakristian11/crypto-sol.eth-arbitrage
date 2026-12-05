@@ -31,7 +31,7 @@ describe('model allow-list', () => {
     );
     expect(table).toEqual({
       'claude-opus-5-5': [4, 20, 0.2, true],
-      'claude-sonnet-5-5': [2, 10, 0.2, true],
+      'claude-sonnet-5-5': [2, 10, 0.1, true],
       'claude-haiku-5-5': [0.1, 0.5, 0.01, false],
       'claude-fable-5-1': [10, 50, 0.25, true],
       'claude-opus-5': [5, 25, 0.5, true],
