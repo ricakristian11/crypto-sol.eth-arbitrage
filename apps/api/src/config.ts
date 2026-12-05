@@ -379,6 +379,9 @@ function crossChecks(raw: RawConfig, paths: DataPaths, cwd: string): string[] {
   if (env === 'prod' && raw.FEEDS === 'simulated' && !raw.ALLOW_SIMULATED_IN_PROD) {
     issues.push('FEEDS: simulated is rejected in prod unless ALLOW_SIMULATED_IN_PROD=true');
   }
+  if (env === 'prod' && raw.FEEDS === 'replay' && !raw.ALLOW_SIMULATED_IN_PROD) {
+    issues.push('FEEDS: replay is rejected in prod unless ALLOW_SIMULATED_IN_PROD=true');
+  }
   if (env === 'prod' && raw.FEEDS_FALLBACK !== 'none') {
     issues.push('FEEDS_FALLBACK: prod never substitutes data; must be none');
   }
@@ -416,6 +419,7 @@ function crossChecks(raw: RawConfig, paths: DataPaths, cwd: string): string[] {
 const FEEDS_ISSUES_COVERED_BY_CROSS_CHECKS: readonly RegExp[] = [
   /^prod never substitutes data/,
   /^mode simulated in prod/,
+  /^mode replay in prod/,
   /^mode replay requires/,
 ];
 

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { PublicConfigWireSchema } from '@arb/core';
 import { describe, expect, it } from 'vitest';
 import {
@@ -122,13 +123,59 @@ describe('loadConfig: dev defaults', () => {
     expect(pickEnv({ PORT: '', HISTORY_DIR: '', PATH: '/bin' })).toEqual({ HISTORY_DIR: '' });
   });
 
-  it('allows http RPC URLs in dev only', () => {
+  it('allows http RPC URLs in dev, and outside dev only towards a private host', () => {
     expect(load({ SOLANA_RPC_URL: 'http://localhost:8899' }).feeds.solana.rpcUrl).toBe(
       'http://localhost:8899',
     );
-    expect(
-      issuesOf({ ...PROD_BASE, SOLANA_RPC_URL: 'http://solana-rpc.internal:8899' }).join('\n'),
-    ).toMatch(/solana\.rpcUrl.*https/);
+    expect(load({ SOLANA_RPC_URL: 'http://rpc.example.com:8899' }).feeds.solana.rpcUrl).toBe(
+      'http://rpc.example.com:8899',
+    );
+    // Self-hosted nodes (AWS Node Runners) serve plain HTTP inside the VPC: that is what
+    // .env.prod.example and docs/AWS_DEPLOYMENT.md prescribe, so prod must boot with it.
+    const prod = load({
+      ...PROD_BASE,
+      SOLANA_RPC_URL: 'http://solana-rpc.internal:8899',
+      ETH_RPC_URL:
+        'http://10.0.2.7:8545,http://172.31.4.9:8545,https://ethereum-rpc.publicnode.com',
+    });
+    expect(prod.feeds.solana.rpcUrl).toBe('http://solana-rpc.internal:8899');
+    expect(prod.feeds.ethereum.rpcUrls).toHaveLength(3);
+    // A public host over plain HTTP is still refused outside dev.
+    for (const url of ['http://rpc.example.com:8899', 'http://8.8.8.8:8899', 'http://172.32.0.1']) {
+      expect(issuesOf({ ...PROD_BASE, SOLANA_RPC_URL: url }).join('\n')).toMatch(
+        /solana\.rpcUrl.*https/,
+      );
+      expect(
+        issuesOf({ APP_ENV: 'beta', CORS_ORIGIN: 'https://b.example', SOLANA_RPC_URL: url }).join(
+          '\n',
+        ),
+      ).toMatch(/solana\.rpcUrl.*https/);
+    }
+  });
+
+  it('boots prod from .env.prod.example as shipped', () => {
+    const file = readFileSync(new URL('../../../.env.prod.example', import.meta.url), 'utf8');
+    const env = Object.fromEntries(
+      file
+        .split('\n')
+        .filter((line) => line.trim() !== '' && !line.startsWith('#'))
+        .map((line) => {
+          const at = line.indexOf('=');
+          return [line.slice(0, at), line.slice(at + 1)];
+        }),
+    ) as Record<string, string>;
+    const c = load(env);
+    expect(c.env).toBe('prod');
+    expect(c.feeds.mode).toBe('live');
+    expect(c.llm.enabled).toBe(false);
+  });
+
+  it('rejects replayed data in prod unless the simulated-data override is set', () => {
+    const replay = { ...PROD_BASE, FEEDS: 'replay', REPLAY_FILE: 'data/replay/x.jsonl' };
+    expect(issuesOf(replay)).toEqual([
+      'FEEDS: replay is rejected in prod unless ALLOW_SIMULATED_IN_PROD=true',
+    ]);
+    expect(load({ ...replay, ALLOW_SIMULATED_IN_PROD: 'true' }).feeds.mode).toBe('replay');
   });
 
   it('rejects credentials inside RPC URLs', () => {

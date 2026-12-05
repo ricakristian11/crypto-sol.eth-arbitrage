@@ -183,6 +183,9 @@ export class FeedManager {
         'FEEDS=simulated is rejected in prod without ALLOW_SIMULATED_IN_PROD',
       );
     }
+    if (this.env === 'prod' && this.mode === 'replay' && options.allowSimulatedInProd !== true) {
+      throw new FeedConfigError('FEEDS=replay is rejected in prod without ALLOW_SIMULATED_IN_PROD');
+    }
     this.emitter = createEmitter<FeedManagerEvents>(this.logger);
     for (const venue of venuesForChain(chain)) {
       this.venues.set(venue.id, {

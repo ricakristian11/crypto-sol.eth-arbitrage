@@ -22,6 +22,7 @@ import { ReplayAdapter } from './replay/replayAdapter.js';
 import { SimulatedAdapter } from './sim/simulatedAdapter.js';
 import {
   APP_ENVS,
+  type AppEnv,
   FEED_FALLBACKS,
   FEED_MODES,
   type Clock,
@@ -41,12 +42,24 @@ export type SolanaDexVenueId = (typeof SOLANA_DEX_VENUE_IDS)[number];
 
 const urlField = z.string().min(1).max(2048);
 
-function checkUrl(
-  url: string,
-  protocols: readonly string[],
-  ctx: z.RefinementCtx,
-  label: string,
-): void {
+/**
+ * Hosts that are only reachable inside a private network: loopback, RFC 1918 IPv4 literals, IPv6
+ * unique-local literals and names under `.internal`. A self-hosted node (AWS Node Runners) serves
+ * plain HTTP on such an address; TLS there would need a terminating proxy in front of every node.
+ */
+export function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host === '::1' || host.endsWith('.internal')) return true;
+  if (/^f[cd][0-9a-f]{2}:/.test(host)) return true; // fc00::/7
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4 === null) return false;
+  const [a, b] = [Number(v4[1]), Number(v4[2])];
+  if ([a, b, Number(v4[3]), Number(v4[4])].some((octet) => octet > 255)) return false;
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+/** `https:` always; `http:` in dev, and elsewhere only towards a private host. */
+function checkUrl(url: string, env: AppEnv, ctx: z.RefinementCtx, label: string): void {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -54,10 +67,14 @@ function checkUrl(
     ctx.addIssue({ code: 'custom', message: `${label}: invalid URL` });
     return;
   }
-  if (!protocols.includes(parsed.protocol)) {
+  const plainHttpOk = env === 'dev' || isPrivateHost(parsed.hostname);
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && plainHttpOk)) {
     ctx.addIssue({
       code: 'custom',
-      message: `${label}: protocol must be ${protocols.join(' or ')}`,
+      message:
+        env === 'dev'
+          ? `${label}: protocol must be https: or http:`
+          : `${label}: protocol must be https: (http: is accepted only for a private host: RFC 1918, loopback or *.internal)`,
     });
   }
   if (parsed.username !== '' || parsed.password !== '') {
@@ -134,10 +151,9 @@ export const FeedsConfigSchema = z
       .prefault({}),
   })
   .superRefine((config, ctx) => {
-    const rpcProtocols = config.env === 'dev' ? ['https:', 'http:'] : ['https:'];
-    checkUrl(config.solana.rpcUrl, rpcProtocols, ctx, 'solana.rpcUrl');
+    checkUrl(config.solana.rpcUrl, config.env, ctx, 'solana.rpcUrl');
     config.ethereum.rpcUrls.forEach((url, i) => {
-      checkUrl(url, rpcProtocols, ctx, `ethereum.rpcUrls[${String(i)}]`);
+      checkUrl(url, config.env, ctx, `ethereum.rpcUrls[${String(i)}]`);
     });
     if (config.env === 'prod' && config.fallback !== 'none') {
       ctx.addIssue({
@@ -149,6 +165,13 @@ export const FeedsConfigSchema = z
       ctx.addIssue({
         code: 'custom',
         message: 'mode simulated in prod requires allowSimulatedInProd',
+      });
+    }
+    if (config.env === 'prod' && config.mode === 'replay' && !config.allowSimulatedInProd) {
+      // A recorded file re-stamped to the current time is not live data either.
+      ctx.addIssue({
+        code: 'custom',
+        message: 'mode replay in prod requires allowSimulatedInProd',
       });
     }
     if (config.mode === 'replay' && config.replay === undefined) {
