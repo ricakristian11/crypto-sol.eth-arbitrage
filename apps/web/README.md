@@ -34,6 +34,10 @@ errors (dismissable). Dark mode follows `prefers-color-scheme`; all colours are 
   patterns, signals, feeds, price history) plus config, health, models, connection and errors.
 - `src/state/actions.ts`: bootstrap (config → health → models → chain view), chain switch, settings, reset,
   mine, activate. REST polling fills in every 5 s while the socket is not open; health is polled every 15 s.
+  Health is the only REST source of feed statuses: a response replaces the statuses of each chain unless a
+  WebSocket envelope with a later server time already did, so the data-source badge stays truthful without a
+  socket. A `503` from `/api/health` that carries the usual `HealthWire` body is read like a `200` (the state
+  is shown); any other failure is listed in `error-banner`.
 
 ## Dev / prod
 

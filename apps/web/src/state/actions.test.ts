@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PAPER_STATE, SIGNALS, SOLANA_QUOTES, T0, TRADE, quote } from '../__fixtures__/wire.js';
-import { fixtureStore, stubFetch } from '../test/helpers.js';
-import { refreshChain, resetPaper } from './actions.js';
+import {
+  LIVE_FEEDS,
+  PAPER_STATE,
+  SIGNALS,
+  SOLANA_QUOTES,
+  T0,
+  TRADE,
+  health,
+  quote,
+} from '../__fixtures__/wire.js';
+import { fixtureStore, jsonResponse, stubFetch } from '../test/helpers.js';
+import { refreshChain, refreshHealth, resetPaper } from './actions.js';
+import { dataSourceFor } from './store.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -37,6 +47,39 @@ describe('refreshChain', () => {
       envelope: { type: 'quotes', chain: 'solana', ts: T0 + 3_000, payload: SOLANA_QUOTES },
     });
     expect(store.getState().chains.solana.priceHistory).toHaveLength(3);
+  });
+});
+
+describe('refreshHealth', () => {
+  it('shows the state of a 503 health response instead of only raising an error', async () => {
+    // /api/health answers 503 with its usual body when a chain stops ticking.
+    const down = LIVE_FEEDS.map((f) => ({ ...f, health: 'down' as const }));
+    const unhealthy = health({
+      ok: false,
+      ts: T0 + 15_000,
+      chains: {
+        solana: { source: 'down', feeds: down },
+        ethereum: { source: 'simulated', feeds: [] },
+      },
+    });
+    stubFetch({ '/api/health': () => jsonResponse(unhealthy, 503) });
+    const store = fixtureStore();
+    expect(dataSourceFor(store.getState())).toBe('simulated');
+    await refreshHealth(store);
+    expect(store.getState().health).toEqual(unhealthy);
+    expect(store.getState().chains.solana.feeds).toEqual(down);
+    expect(dataSourceFor(store.getState())).toBe('down');
+    expect(store.getState().errors).toEqual([]);
+  });
+
+  it('surfaces a health request that fails outright', async () => {
+    stubFetch({ '/api/health': () => new Response('bad gateway', { status: 502 }) });
+    const store = fixtureStore();
+    await refreshHealth(store);
+    expect(store.getState().health).toBeNull();
+    expect(store.getState().errors.map((e) => `${e.source}: ${e.message}`)).toEqual([
+      'GET /api/health: HTTP 502 from /api/health',
+    ]);
   });
 });
 
