@@ -26,7 +26,7 @@ component) is charged for a serving model with no row at all.
 
 `client.beta.messages.parse({ model, max_tokens: 16000, system: [{ type: 'text', text: SYSTEM_PROMPT,
 cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: digestJson }],
-output_config: { format: zodOutputFormat(LlmOutputSchema), effort }, betas: ['server-side-fallback-2026-07-01'],
+output_config: { format: { type: 'json_schema', schema: LLM_OUTPUT_JSON_SCHEMA, parse }, effort }, betas: ['server-side-fallback-2026-07-01'],
 fallbacks: 'default' })`. `betas`/`fallbacks` are omitted for models without server fallback; `thinking` is
 never sent (adaptive is the default everywhere, Fable rejects explicit configs). The format's `parse` is
 wrapped to return `null` instead of throwing, so `stop_reason` is checked before any content is read:
@@ -39,10 +39,16 @@ error type and request id only: never the key, headers or request body.
 ## Guardrails
 
 - Output schema (`LlmOutputSchema`) is a closed, unrolled (depth ≤ 3, no `z.lazy`) subset the API accepts:
-  no numeric/string constraints, `additionalProperties: false` everywhere (`schema.test.ts` asserts it).
-- Semantic validation after parsing with core's `PatternRuleProposalSchema` + `normalizeRule`: bounds,
-  feature enum, depth ≤ 3, ≤ 8 conditions, venue ids from the registry, de-duplication. Failures land in
-  `rejected: [{ index, reason }]`; reasons never echo model text. Ids are assigned server-side.
+  no numeric/string constraints, `additionalProperties: false` everywhere. It is sent as
+  `LLM_OUTPUT_JSON_SCHEMA` (zod's own JSON schema, minus `$schema`), which keeps `enum` for feature,
+  operator and chain; the SDK's `zodOutputFormat` transform would move those into `description`
+  (`schema.test.ts` asserts the keyword list and the enums).
+- The response's envelope (`LlmEnvelopeSchema`: `{ patterns: unknown[], notes }`) is parsed first; then
+  `validateProposals` checks every pattern on its own: structure with `LlmPatternSchema` (enums, closed
+  objects, depth ≤ 3), semantics with core's `PatternRuleProposalSchema` + `normalizeRule` (bounds, ≤ 8
+  conditions, venue ids from the registry, de-duplication). Any failure is one entry in
+  `rejected: [{ index, reason }]` and the other rules survive; reasons never echo model text. Ids are
+  assigned server-side.
 - Stable system prompt built only from core constants (features, limits, venue registry); the user message
   is the digest validated by `MarketDigestSchema` (enums and numbers only, unknown keys stripped).
 - `CostMeter`: budget checked before each call (projected worst case: prompt + `max_tokens` at list

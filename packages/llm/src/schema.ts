@@ -17,11 +17,15 @@ import { z } from 'zod';
 import type { RejectedProposal } from './types.js';
 
 /**
- * Structured-outputs schema (what the model is constrained to at generation time). It stays inside the
- * JSON Schema subset structured outputs accept: closed objects, enums, nullable strings, plain numbers.
- * No numeric `min`/`max`, string `regex`/length, tuples or `uniqueItems` (those are rejected by the API),
- * and no `z.lazy`: the expression is unrolled to `RULE_LIMITS.maxDepth` so the model cannot nest deeper.
- * Bounds and the condition cap are enforced afterwards by `validateProposals` with the core schema.
+ * Structured-outputs schema (what the model is constrained to at generation time, sent as
+ * `LLM_OUTPUT_JSON_SCHEMA`). It stays inside the JSON Schema subset structured outputs accept: closed
+ * objects, enums, nullable strings, plain numbers. No numeric `min`/`max`, string `regex`/length, tuples
+ * or `uniqueItems` (those are rejected by the API), and no `z.lazy`: the expression is unrolled to
+ * `RULE_LIMITS.maxDepth` so the model cannot nest deeper.
+ *
+ * The response is not trusted to honour it (a fallback model, or a platform without constrained
+ * decoding): `validateProposals` re-checks every pattern against `LlmPatternSchema` on its own, then
+ * enforces bounds and the condition cap with the core schema, so one bad rule is one `rejected` entry.
  */
 export const LlmCondSchema = z.strictObject({
   feature: z.enum(FEATURE_NAMES),
@@ -62,6 +66,31 @@ export const LlmOutputSchema = z.strictObject({
 });
 export type LlmOutput = z.infer<typeof LlmOutputSchema>;
 
+/**
+ * What a response must parse to as a whole: the envelope only. Its patterns stay `unknown` until
+ * `validateProposals` checks them one by one. An `LlmOutput` is a valid envelope.
+ */
+export const LlmEnvelopeSchema = z.strictObject({
+  patterns: z.array(z.unknown()),
+  notes: z.string(),
+});
+export type LlmEnvelope = z.infer<typeof LlmEnvelopeSchema>;
+
+/**
+ * The JSON schema sent as `output_config.format.schema`: zod's own conversion of `LlmOutputSchema`,
+ * which already is inside the supported subset (`schema.test.ts` asserts the keyword list). The SDK's
+ * `zodOutputFormat` is not used for it because its transform keeps only the keywords it knows and moves
+ * the rest into `description`, `enum` included, which would leave feature, operator and chain as free
+ * strings at generation time.
+ */
+export function buildOutputJsonSchema(): Record<string, unknown> {
+  const schema: Record<string, unknown> = { ...z.toJSONSchema(LlmOutputSchema, { reused: 'ref' }) };
+  delete schema.$schema;
+  return schema;
+}
+
+export const LLM_OUTPUT_JSON_SCHEMA: Record<string, unknown> = buildOutputJsonSchema();
+
 export interface ValidatedProposals {
   rules: PatternRule[];
   rejected: RejectedProposal[];
@@ -99,10 +128,14 @@ function issueLabel(issue: z.core.$ZodIssue): string {
  * `issue.message`, unknown key names or input values, all of which can quote model text
  * (docs/SECURITY.md 3.6); paths only hold keys of our own schema and array indices.
  */
-export function describeIssues(issues: readonly z.core.$ZodIssue[], prefix = ''): string {
+export function describeIssues(
+  issues: readonly z.core.$ZodIssue[],
+  prefix = '',
+  root = '(root)',
+): string {
   const parts = issues.map((issue) => {
     const path = [prefix, ...issue.path.map((p) => String(p))].filter((p) => p !== '').join('.');
-    return `${path === '' ? '(root)' : path}: ${issueLabel(issue)}`;
+    return `${path === '' ? root : path}: ${issueLabel(issue)}`;
   });
   const unique = [...new Set(parts)];
   const shown = unique.slice(0, MAX_DESCRIBED_ISSUES);
@@ -142,16 +175,69 @@ function venueIssue(rule: PatternRuleProposal): string | null {
   return null;
 }
 
+const EXPR_KEYS = ['all', 'any', 'not'] as const;
+
 /**
- * Semantic validation after structural parsing: the core proposal schema (bounds, depth <= 3,
- * <= 8 conditions, feature enum, string lengths), venue ids from the registry, and content
- * de-duplication. Reasons never echo model text (docs/SECURITY.md 3.6); they name the field and the rule.
+ * Why an untrusted `when` is not an expression of the rule language, as a path and a fixed label. It
+ * only explains a failure `LlmExprSchema` found; recursion stops one level past `RULE_LIMITS.maxDepth`.
  */
-export function validateProposals(output: LlmOutput): ValidatedProposals {
+function exprReason(value: unknown, path: string, depth: number): string | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    return `${path}: expected a condition or an all/any/not expression`;
+  const node = value as Record<string, unknown>;
+  const keys = Object.keys(node);
+  const key = EXPR_KEYS.find((k) => keys.includes(k));
+  if (key === undefined) {
+    const cond = LlmCondSchema.safeParse(node);
+    return cond.success ? null : describeIssues(cond.error.issues, path);
+  }
+  if (keys.length !== 1) return `${path}: an all/any/not expression has exactly one key`;
+  if (depth >= RULE_LIMITS.maxDepth)
+    return `when: expression depth exceeds ${String(RULE_LIMITS.maxDepth)}`;
+  if (key === 'not') return exprReason(node.not, `${path}.not`, depth + 1);
+  const children = node[key];
+  if (!Array.isArray(children)) return `${path}.${key}: expected a list of expressions`;
+  for (const [i, child] of children.entries()) {
+    const reason = exprReason(child, `${path}.${key}.${String(i)}`, depth + 1);
+    if (reason !== null) return reason;
+  }
+  return null;
+}
+
+/** The reason a pattern failed `LlmPatternSchema`: flat fields first, then the expression. */
+function structuralReason(raw: unknown, issues: readonly z.core.$ZodIssue[]): string {
+  const parts: string[] = [];
+  const fields = issues.filter((issue) => issue.path[0] !== 'when');
+  if (fields.length > 0) parts.push(describeIssues(fields, '', 'rule'));
+  if (fields.length < issues.length && raw !== null && typeof raw === 'object') {
+    const when: unknown = (raw as Record<string, unknown>).when;
+    parts.push(
+      when === undefined
+        ? 'when: expected a condition or an all/any/not expression'
+        : (exprReason(when, 'when', 0) ?? 'when: not a valid expression'),
+    );
+  }
+  return parts.join('; ');
+}
+
+/**
+ * Validates the patterns of a parsed envelope one by one, so that a single bad pattern becomes a
+ * `rejected` entry instead of failing the run: first the structure (`LlmPatternSchema`: closed objects,
+ * feature / operator / chain enums, depth <= 3), then the semantics with the core proposal schema
+ * (bounds, <= 8 conditions, string lengths), venue ids from the registry, and content de-duplication.
+ * Reasons never echo model text (docs/SECURITY.md 3.6); they name the field and the rule.
+ */
+export function validateProposals(output: LlmEnvelope): ValidatedProposals {
   const rules: PatternRule[] = [];
   const rejected: RejectedProposal[] = [];
   const seen = new Map<string, number>();
-  output.patterns.forEach((pattern, index) => {
+  output.patterns.forEach((raw, index) => {
+    const structural = LlmPatternSchema.safeParse(raw);
+    if (!structural.success) {
+      rejected.push({ index, reason: structuralReason(raw, structural.error.issues) });
+      return;
+    }
+    const pattern = structural.data;
     const cap = capIssue(pattern.when);
     if (cap !== null) {
       rejected.push({ index, reason: cap });

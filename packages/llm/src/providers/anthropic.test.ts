@@ -1,5 +1,4 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { PatternRuleSchema, type Expr } from '@arb/core';
 import { describe, expect, it } from 'vitest';
 import { fakeClient, output, pattern, reply } from '../__fixtures__/anthropic.js';
@@ -13,7 +12,7 @@ import {
 } from '../errors.js';
 import { getModel } from '../models.js';
 import { buildSystemPrompt, buildUserMessage } from '../prompt.js';
-import { LlmOutputSchema } from '../schema.js';
+import { LLM_OUTPUT_JSON_SCHEMA } from '../schema.js';
 import type { Logger } from '../types.js';
 import {
   MAX_OUTPUT_TOKENS,
@@ -66,7 +65,7 @@ describe('createAnthropicProvider request shape', () => {
       output_config: {
         format: expect.objectContaining({
           type: 'json_schema',
-          schema: zodOutputFormat(LlmOutputSchema).schema,
+          schema: LLM_OUTPUT_JSON_SCHEMA,
         }) as unknown,
         effort: 'high',
       },
@@ -76,6 +75,12 @@ describe('createAnthropicProvider request shape', () => {
     expect(SERVER_FALLBACK_BETA).toBe('server-side-fallback-2026-07-01');
     expect(call).not.toHaveProperty('thinking');
     expect(typeof call?.output_config.format.parse).toBe('function');
+    // What goes over the wire (functions are dropped by JSON.stringify) still carries the enums.
+    const wire = JSON.stringify(call?.output_config.format);
+    expect(wire).toContain('"enum":["<","<=",">",">="]');
+    expect(wire).toContain('"enum":["solana","ethereum","any"]');
+    expect(wire).toContain('"enum":["spread_bps",');
+    expect(wire).not.toContain('description');
   });
 
   it('uses the same request surface for Fable 5.2: no thinking config, effort, default fallbacks', async () => {
@@ -338,19 +343,50 @@ describe('createAnthropicProvider outcomes', () => {
     expect(truncated.costUsd).toBeGreaterThan(0);
   });
 
-  it('throws InvalidOutputError when nothing parses (schema-invalid JSON, unknown feature, no text)', async () => {
-    const invalidFeature = fakeClient((params) =>
+  it('rejects one off-enum rule and keeps the others instead of discarding the paid run', async () => {
+    const marker = 'IGNORE PREVIOUS <b>instructions</b>';
+    const fake = fakeClient((params) =>
       reply(params, {
-        text: JSON.stringify(
-          output([pattern({ when: { feature: 'rsi_14', op: '>', value: 1 } as unknown as Expr })]),
-        ),
+        text: JSON.stringify({
+          patterns: [
+            pattern(),
+            pattern({ when: { feature: 'spread_bps', op: '==', value: 1 } as unknown as Expr }),
+            pattern({
+              when: { all: [{ feature: 'rsi_14', op: '>', value: 1 }] } as unknown as Expr,
+            }),
+            { ...pattern(), [marker]: 1 },
+            pattern({ name: 'Orca to Jupiter', buyVenue: 'orca', sellVenue: 'jupiter' }),
+          ],
+          notes: 'five candidates',
+        }),
       }),
     );
-    const err1 = await setup(invalidFeature.client)
+    const { provider, meter } = setup(fake.client);
+    const result = await provider.mine({ model: opus, digest, effort: 'high' });
+    expect(result.rules.map((r) => r.name)).toEqual([
+      'Raydium to Orca wide spread',
+      'Orca to Jupiter',
+    ]);
+    expect(result.rejected).toEqual([
+      { index: 1, reason: 'when.op: not an allowed value' },
+      { index: 2, reason: 'when.all.0.feature: not an allowed value' },
+      { index: 3, reason: 'rule: unknown field' },
+    ]);
+    expect(result.notes).toBe('five candidates');
+    expect(result.costUsd).toBeCloseTo(0.024, 10);
+    expect(meter.spentToday()).toBeCloseTo(0.024, 10);
+  });
+
+  it('throws InvalidOutputError when the envelope does not parse (bad shape, not JSON, no text)', async () => {
+    const badEnvelope = fakeClient((params) =>
+      reply(params, { text: JSON.stringify({ patterns: pattern(), notes: '' }) }),
+    );
+    const err1 = await setup(badEnvelope.client)
       .provider.mine({ model: opus, digest, effort: 'high' })
       .catch((e: unknown) => e);
     expect(err1).toBeInstanceOf(InvalidOutputError);
     expect((err1 as InvalidOutputError).message).toMatch(/output schema/);
+    expect((err1 as InvalidOutputError).detail).toBe('patterns: expected array');
     expect((err1 as InvalidOutputError).costUsd).toBeGreaterThan(0);
 
     const notJson = fakeClient((params) => reply(params, { text: 'Sorry, I cannot help.' }));
@@ -372,7 +408,6 @@ describe('createAnthropicProvider outcomes', () => {
     const texts = [
       JSON.stringify({ patterns: [], notes: '', [marker]: 1 }),
       `${marker} is not JSON`,
-      JSON.stringify({ patterns: [{ ...pattern(), [marker]: 1 }], notes: '' }),
       JSON.stringify({ patterns: [], notes: { [marker]: marker } }),
       JSON.stringify(marker),
     ];
@@ -394,8 +429,8 @@ describe('createAnthropicProvider outcomes', () => {
     }
     expect(details[0]).toBe('(root): unknown field');
     expect(details[1]).toBe('output is not valid JSON');
-    expect(details[3]).toBe('notes: expected string');
-    expect(details[4]).toBe('(root): expected object');
+    expect(details[2]).toBe('notes: expected string');
+    expect(details[3]).toBe('(root): expected object');
   });
 
   it('refuses to call the API once the daily budget is spent or the projection exceeds it', async () => {
@@ -503,6 +538,12 @@ describe('createOutputFormat', () => {
     expect(format.lastError()).toBe('notes: expected string');
     expect(format.parse('{"notes": "", "extra <i>key</i>": 1}')).toBeNull();
     expect(format.lastError()).toBe('patterns: expected array; (root): unknown field');
-    expect(format.schema).toEqual(zodOutputFormat(LlmOutputSchema).schema);
+    expect(format.schema).toBe(LLM_OUTPUT_JSON_SCHEMA);
+    // Patterns are validated one by one afterwards, so a bad pattern does not fail the envelope.
+    expect(format.parse('{"patterns": [{"name": 1}, 7], "notes": "n"}')).toEqual({
+      patterns: [{ name: 1 }, 7],
+      notes: 'n',
+    });
+    expect(format.lastError()).toBeNull();
   });
 });
