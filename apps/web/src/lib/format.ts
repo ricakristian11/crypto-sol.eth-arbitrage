@@ -24,47 +24,63 @@ function isNum(v: number | null | undefined): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
+/**
+ * `v`, or `0` when the formatter would print it as zero. The sign is decided after rounding: a
+ * small negative such as -0.004 must render as `$0.00`, never `-$0.00`, and a signed variant must
+ * not put `+` in front of a value that displays as zero.
+ */
+function shown(v: number, format: Intl.NumberFormat): number {
+  return /[1-9]/.test(format.format(v)) ? v : 0;
+}
+
+/** Sign of a USD amount as displayed at 2 dp: `0` for anything that rounds to `$0.00`. */
+export function usdSign(v: number): -1 | 0 | 1 {
+  const r = shown(v, usd);
+  return r > 0 ? 1 : r < 0 ? -1 : 0;
+}
+
 /** `$1,234.56`; negatives as `-$12.34`. Null/NaN render as an em dash. */
 export function fmtUsd(v: number | null | undefined): string {
   if (!isNum(v)) return EM_DASH;
-  return usd.format(Object.is(v, -0) ? 0 : v);
+  return usd.format(shown(v, usd));
 }
 
 /** `+$12.34` / `-$12.34` / `$0.00`: for PnL and deltas. */
 export function fmtUsdSigned(v: number | null | undefined): string {
   if (!isNum(v)) return EM_DASH;
-  if (v > 0) return `+${usd.format(v)}`;
-  return usd.format(Object.is(v, -0) ? 0 : v);
+  const r = shown(v, usd);
+  return r > 0 ? `+${usd.format(r)}` : usd.format(r);
 }
 
 /** `12.3 bps`. */
 export function fmtBps(v: number | null | undefined): string {
   if (!isNum(v)) return EM_DASH;
-  return `${oneDp.format(Object.is(v, -0) ? 0 : v)} bps`;
+  return `${oneDp.format(shown(v, oneDp))} bps`;
 }
 
-/** `+12.3 bps` / `-4.0 bps`. */
+/** `+12.3 bps` / `-4.0 bps` / `0.0 bps`. */
 export function fmtBpsSigned(v: number | null | undefined): string {
   if (!isNum(v)) return EM_DASH;
-  if (v > 0) return `+${oneDp.format(v)} bps`;
-  return `${oneDp.format(Object.is(v, -0) ? 0 : v)} bps`;
+  const r = shown(v, oneDp);
+  return `${r > 0 ? '+' : ''}${oneDp.format(r)} bps`;
 }
 
 /** Fraction (0..1) → `57.0%`. */
 export function fmtPct(fraction: number | null | undefined): string {
   if (!isNum(fraction)) return EM_DASH;
-  return `${oneDp.format(fraction * 100)}%`;
+  return `${oneDp.format(shown(fraction * 100, oneDp))}%`;
 }
 
 export function fmtInt(v: number | null | undefined): string {
   if (!isNum(v)) return EM_DASH;
-  return integer.format(v);
+  return integer.format(shown(v, integer));
 }
 
 /** Plain decimal with 2 dp (for prices, ratios and R²-style statistics). */
 export function fmtNum(v: number | null | undefined, dp: 1 | 2 = 2): string {
   if (!isNum(v)) return EM_DASH;
-  return (dp === 1 ? oneDp : twoDp).format(Object.is(v, -0) ? 0 : v);
+  const format = dp === 1 ? oneDp : twoDp;
+  return format.format(shown(v, format));
 }
 
 /** Milliseconds → `0.4 s`, `12 s`, `3.2 min`, `1.5 h`. */
@@ -136,5 +152,6 @@ export function fmtTokens(n: number | null | undefined): string {
 /** USD cost with 4 decimals (LLM runs cost cents). */
 export function fmtUsdFine(v: number | null | undefined): string {
   if (!isNum(v)) return EM_DASH;
-  return `$${v.toFixed(4)}`;
+  const digits = Math.abs(v).toFixed(4);
+  return `${v < 0 && /[1-9]/.test(digits) ? '-' : ''}$${digits}`;
 }

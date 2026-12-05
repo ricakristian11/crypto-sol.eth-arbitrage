@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PAPER_STATE, SIGNALS, T0 } from '../__fixtures__/wire.js';
 import { createStore, initialState } from '../state/store.js';
 import { fixtureStore, renderWithStore, stubFetch } from '../test/helpers.js';
-import { PaperPanel, TRADE_STATUS_TONE } from './PaperPanel.js';
+import { PaperPanel, PaperStats, TRADE_STATUS_TONE } from './PaperPanel.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -41,6 +41,16 @@ describe('PaperPanel', () => {
     expect(rows[2]).toHaveTextContent('+$0.61');
     expect(rows[2]).toHaveTextContent('612 ms');
     expect(TRADE_STATUS_TONE.filled).toBe('good');
+  });
+
+  it('shows a PnL that rounds to zero as an unsigned, neutral $0.00', () => {
+    renderWithStore(
+      <PaperStats state={{ ...PAPER_STATE, pnlUsd: -0.004, realizedPnlUsd: 0.004 }} />,
+    );
+    const tile = screen.getByTestId('stat-pnl');
+    expect(tile).toHaveTextContent('PnL$0.00realised $0.00');
+    expect(tile.querySelector('.text-delta-down')).toBeNull();
+    expect(tile.querySelector('.text-delta-up')).toBeNull();
   });
 
   it('shows an empty state before the ledger arrives', () => {
