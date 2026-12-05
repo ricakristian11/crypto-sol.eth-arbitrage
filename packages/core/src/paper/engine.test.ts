@@ -4,7 +4,7 @@ import { PaperError } from '../errors.js';
 import { History } from '../history.js';
 import { usdToUnits } from '../money.js';
 import { createRng } from '../rng.js';
-import type { GateDecision, Opportunity, VenueQuote } from '../types.js';
+import type { GateDecision, Opportunity, PairStats, PaperTrade, VenueQuote } from '../types.js';
 import { parsePaperConfig, type PaperConfigInput } from './config.js';
 import { PaperEngine } from './engine.js';
 
@@ -434,5 +434,96 @@ describe('PaperEngine scheduling', () => {
     const fresh = engine();
     fresh.snapshotEquity(T0);
     expect(fresh.state().equityCurve).toEqual([]); // not seeded yet
+  });
+
+  it('caps the trade log at maxTradeLog while metrics stay exact over every trade ever settled', () => {
+    // The log used to grow for the life of the process and metrics() rescanned all of it per call.
+    const cap = 5;
+    const e = engine({ maxTradeLog: cap, maxLastTrades: 3 });
+    const h = new History('solana', 100);
+    e.observeMid(100, T0);
+    const all: PaperTrade[] = [];
+    const play = (i: number, sellVenue: 'orca' | 'binance', outcomeMid: number): void => {
+      const ts = T0 + i * 2_000;
+      h.push(snapshot(ts, quotes(101, ts)));
+      const q = h.quotesAt(ts) ?? [];
+      const buy = q.find((x) => x.venue === 'raydium');
+      const sell = q.find((x) => x.venue === sellVenue);
+      if (buy === undefined || sell === undefined) throw new Error('fixture quote missing');
+      expect(e.consider(opportunity(buy, sell), PASS, ts)).toBe('scheduled');
+      h.push(snapshot(ts + 1_000, quotes(outcomeMid, ts + 1_000)));
+      const settled = e.settle(ts + 1_000, h);
+      expect(settled).toHaveLength(1);
+      all.push(...settled);
+    };
+    const outcomes = [101, 100.5, 100, 99.5, 101, 100.2, 100, 101, 100.7, 99.9, 101, 100.4, 100.1];
+    outcomes.forEach((mid, i) => play(i, i % 3 === 0 ? 'binance' : 'orca', mid));
+    expect(all).toHaveLength(13);
+
+    // Reference: the scan metrics() used to do, over every trade (not just the retained ones).
+    let wins = 0;
+    let sumBps = 0;
+    let total = 0;
+    const pairs = new Map<string, { n: number; wins: number; bps: number; total: number }>();
+    for (const t of all) {
+      const bps = (t.realizedNetUsd / t.notionalUsd) * 10_000;
+      const win = t.realizedNetUsd > 0;
+      if (win) wins += 1;
+      sumBps += bps;
+      total += t.realizedNetUsd;
+      const p = pairs.get(t.pairKey) ?? { n: 0, wins: 0, bps: 0, total: 0 };
+      p.n += 1;
+      p.wins += win ? 1 : 0;
+      p.bps += bps;
+      p.total += t.realizedNetUsd;
+      pairs.set(t.pairKey, p);
+    }
+    const byPair: Record<string, PairStats> = {};
+    for (const [key, p] of pairs)
+      byPair[key] = {
+        n: p.n,
+        hitRate: p.wins / p.n,
+        totalNetUsd: p.total,
+        avgNetBps: p.bps / p.n,
+      };
+    expect(wins).toBeGreaterThan(0);
+    expect(wins).toBeLessThan(all.length);
+    expect(Object.keys(byPair).sort()).toEqual(['raydium->binance', 'raydium->orca']);
+
+    const m = e.metrics();
+    expect(m).toEqual({
+      trades: 13,
+      wins,
+      losses: 13 - wins,
+      winRate: wins / 13,
+      avgNetBps: sumBps / 13,
+      totalNetUsd: total,
+      maxDrawdownUsd: m.maxDrawdownUsd,
+      byPair,
+    });
+    expect(m.maxDrawdownUsd).toBeGreaterThan(0);
+    expect(e.state().realizedPnlUsd).toBe(total);
+
+    // the log itself keeps only the most recent `cap` trades
+    expect(e.trades().map((t) => t.id)).toEqual(all.slice(-cap).map((t) => t.id));
+    expect(e.trades(2).map((t) => t.id)).toEqual(all.slice(-2).map((t) => t.id));
+    expect(e.trades(1_000)).toHaveLength(cap);
+    expect(e.state().lastTrades.map((t) => t.id)).toEqual(all.slice(-3).map((t) => t.id));
+    expect(e.state().metrics).toEqual(m);
+
+    e.reset();
+    expect(e.metrics()).toEqual({
+      trades: 0,
+      wins: 0,
+      losses: 0,
+      winRate: 0,
+      avgNetBps: 0,
+      totalNetUsd: 0,
+      maxDrawdownUsd: 0,
+      byPair: {},
+    });
+    expect(e.trades()).toEqual([]);
+    expect(parsePaperConfig().maxTradeLog).toBe(10_000);
+    expect(() => parsePaperConfig({ maxTradeLog: 0 })).toThrow();
   });
 });

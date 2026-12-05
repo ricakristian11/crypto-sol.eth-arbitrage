@@ -65,6 +65,8 @@ export const PaperConfigSchema = z.object({
   rebalanceCostBps: z.number().min(0).max(1_000).default(2),
   maxEquityCurvePoints: z.number().int().positive().max(100_000).default(500),
   maxLastTrades: z.number().int().positive().max(10_000).default(50),
+  /** Most recent trades kept in memory (`trades()`); metrics cover every trade regardless. */
+  maxTradeLog: z.number().int().positive().max(100_000).default(10_000),
   chains: z
     .object({
       solana: PaperChainConfigSchema.prefault(DEFAULT_PAPER_CHAIN_CONFIG.solana),

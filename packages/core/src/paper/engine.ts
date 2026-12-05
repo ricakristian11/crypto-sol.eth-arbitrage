@@ -33,6 +33,14 @@ export interface PendingExecution {
   reservedBase: bigint;
 }
 
+/** Running totals for one venue pair; `PairStats` is derived from them in `metrics()`. */
+interface PairAggregate {
+  n: number;
+  wins: number;
+  sumBps: number;
+  totalNetUsd: number;
+}
+
 export const CONSIDER_RESULTS = [
   'scheduled',
   'rejected:gate',
@@ -57,7 +65,14 @@ export class PaperEngine {
   private seeded = false;
   private markMid: number | null = null;
   private startingEquity = 0;
+  /** The most recent `config.maxTradeLog` trades; older ones are dropped (metrics are not). */
   private tradeLog: PaperTrade[] = [];
+  /** Aggregates over every trade settled since the last reset, maintained in `finish()`. */
+  private tradeCount = 0;
+  private winCount = 0;
+  private sumNetBps = 0;
+  private totalNetUsd = 0;
+  private pairAggregates = new Map<string, PairAggregate>();
   private pending: PendingExecution[] = [];
   private inFlight = new Set<string>();
   /** Funds committed to pending executions, per venue, so concurrent schedules cannot overdraw a ledger. */
@@ -314,13 +329,38 @@ export class PaperEngine {
       ts: p.scheduledTs,
       settledTs,
     };
-    this.tradeLog.push(trade);
+    this.record(trade);
     this.realizedPnl += realizedNetUsd;
     if (this.realizedPnl > this.peakRealizedPnl) this.peakRealizedPnl = this.realizedPnl;
     const drawdown = this.peakRealizedPnl - this.realizedPnl;
     if (drawdown > this.maxDrawdown) this.maxDrawdown = drawdown;
     this.pushEquity(settledTs);
     return trade;
+  }
+
+  /** Appends to the bounded trade log and folds the trade into the running aggregates. */
+  private record(trade: PaperTrade): void {
+    this.tradeLog.push(trade);
+    if (this.tradeLog.length > this.config.maxTradeLog) {
+      this.tradeLog = this.tradeLog.slice(this.tradeLog.length - this.config.maxTradeLog);
+    }
+    const bps = (trade.realizedNetUsd / trade.notionalUsd) * 10_000;
+    const win = trade.realizedNetUsd > 0;
+    this.tradeCount += 1;
+    if (win) this.winCount += 1;
+    this.sumNetBps += bps;
+    this.totalNetUsd += trade.realizedNetUsd;
+    const pair = this.pairAggregates.get(trade.pairKey) ?? {
+      n: 0,
+      wins: 0,
+      sumBps: 0,
+      totalNetUsd: 0,
+    };
+    pair.n += 1;
+    if (win) pair.wins += 1;
+    pair.sumBps += bps;
+    pair.totalNetUsd += trade.realizedNetUsd;
+    this.pairAggregates.set(trade.pairKey, pair);
   }
 
   /**
@@ -363,44 +403,32 @@ export class PaperEngine {
     if (this.seeded) this.pushEquity(ts);
   }
 
+  /** Over every trade settled since the last reset (O(pairs), independent of the trade log cap). */
   metrics(): PaperMetrics {
-    const trades = this.tradeLog.length;
-    let wins = 0;
-    let sumBps = 0;
-    let total = 0;
+    const trades = this.tradeCount;
     const byPair: Record<string, PairStats> = {};
-    const pairWins = new Map<string, number>();
-    const pairBps = new Map<string, number>();
-    for (const t of this.tradeLog) {
-      const bps = (t.realizedNetUsd / t.notionalUsd) * 10_000;
-      const win = t.realizedNetUsd > 0;
-      if (win) wins += 1;
-      sumBps += bps;
-      total += t.realizedNetUsd;
-      const pair = byPair[t.pairKey] ?? { n: 0, hitRate: 0, totalNetUsd: 0, avgNetBps: 0 };
-      const w = (pairWins.get(t.pairKey) ?? 0) + (win ? 1 : 0);
-      const b = (pairBps.get(t.pairKey) ?? 0) + bps;
-      pairWins.set(t.pairKey, w);
-      pairBps.set(t.pairKey, b);
-      pair.n += 1;
-      pair.hitRate = w / pair.n;
-      pair.totalNetUsd += t.realizedNetUsd;
-      pair.avgNetBps = b / pair.n;
-      byPair[t.pairKey] = pair;
+    for (const [key, p] of this.pairAggregates) {
+      byPair[key] = {
+        n: p.n,
+        hitRate: p.wins / p.n,
+        totalNetUsd: p.totalNetUsd,
+        avgNetBps: p.sumBps / p.n,
+      };
     }
     return {
       trades,
-      wins,
-      losses: trades - wins,
-      winRate: trades === 0 ? 0 : wins / trades,
-      avgNetBps: trades === 0 ? 0 : sumBps / trades,
-      totalNetUsd: total,
+      wins: this.winCount,
+      losses: trades - this.winCount,
+      winRate: trades === 0 ? 0 : this.winCount / trades,
+      avgNetBps: trades === 0 ? 0 : this.sumNetBps / trades,
+      totalNetUsd: this.totalNetUsd,
       // Peak-to-trough of cumulative realised trading PnL (inventory mark-to-market excluded).
       maxDrawdownUsd: this.maxDrawdown,
       byPair,
     };
   }
 
+  /** The most recent trades, oldest first: at most `limit`, and never more than `config.maxTradeLog`. */
   trades(limit?: number): PaperTrade[] {
     const all = this.tradeLog;
     if (limit === undefined || limit >= all.length) return [...all];
@@ -440,6 +468,11 @@ export class PaperEngine {
     this.markMid = null;
     this.startingEquity = 0;
     this.tradeLog = [];
+    this.tradeCount = 0;
+    this.winCount = 0;
+    this.sumNetBps = 0;
+    this.totalNetUsd = 0;
+    this.pairAggregates = new Map<string, PairAggregate>();
     this.pending = [];
     this.inFlight = new Set<string>();
     this.reservedQuote = new Map<string, bigint>();
