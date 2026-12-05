@@ -31,7 +31,8 @@ export default defineConfig({
     },
     {
       // No `--` before the flags: pnpm would hand it to Vite, which then ignores what follows.
-      command: `VITE_API_PORT=${API_PORT} pnpm --filter @arb/web run dev --port ${WEB_PORT} --strictPort`,
+      // The host is explicit: in a container `localhost` can be ::1 only, and `url` below is IPv4.
+      command: `VITE_API_PORT=${API_PORT} pnpm --filter @arb/web run dev --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
       url: `http://127.0.0.1:${WEB_PORT}`,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
