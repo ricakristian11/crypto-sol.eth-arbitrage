@@ -1,19 +1,29 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Chain } from '@arb/core';
 import {
+  CANDIDATE_PATTERN,
   LIVE_FEEDS,
   MODELS,
   PAPER_STATE,
+  PATTERN,
   SIGNALS,
   SOLANA_QUOTES,
   T0,
   TRADE,
   config,
   health,
+  mineResponse,
   quote,
 } from '../__fixtures__/wire.js';
 import { fixtureStore, jsonResponse, stubFetch } from '../test/helpers.js';
-import { bootstrap, ensureConfig, refreshChain, refreshHealth, resetPaper } from './actions.js';
+import {
+  bootstrap,
+  ensureConfig,
+  mine,
+  refreshChain,
+  refreshHealth,
+  resetPaper,
+} from './actions.js';
 import { createStore, dataSourceFor } from './store.js';
 
 afterEach(() => {
@@ -210,5 +220,61 @@ describe('resetPaper', () => {
     expect(calls[0]?.url).toBe('/api/paper/reset?chain=solana');
     expect(store.getState().chains.solana.trades).toEqual([]);
     expect(store.getState().pending.reset).toBe(false);
+  });
+});
+
+describe('mine', () => {
+  it('maps the validated response to the last-run summary and reloads the patterns', async () => {
+    vi.useFakeTimers({ now: T0 + 5_000, toFake: ['Date'] });
+    stubFetch({
+      '/api/patterns/mine': mineResponse({
+        model: 'claude-haiku-5-5',
+        requestedModel: 'claude-opus-5-5',
+        patterns: [PATTERN, CANDIDATE_PATTERN],
+        trialsEvaluated: 17,
+      }),
+      '/api/patterns': [PATTERN, CANDIDATE_PATTERN],
+    });
+    const store = fixtureStore();
+    await mine(store, 'solana', 'claude-opus-5-5');
+    expect(store.getState().lastMineRun).toEqual({
+      ts: T0 + 5_000,
+      model: 'claude-haiku-5-5',
+      refusal: null,
+      trialsEvaluated: 17,
+      usage: { inputTokens: 1200, outputTokens: 300, costUsd: 0.0123 },
+      patternCount: 2,
+      error: null,
+    });
+    expect(store.getState().chains.solana.patterns).toHaveLength(2);
+    expect(store.getState().pending.mining).toBe(false);
+  });
+
+  it('shows the refusal text of a declined run', async () => {
+    stubFetch({
+      '/api/patterns/mine': mineResponse({
+        patterns: [],
+        refused: { category: 'cyber', explanation: 'not allowed' },
+        refusal: 'cyber: not allowed',
+      }),
+      '/api/patterns': [],
+    });
+    const store = fixtureStore();
+    await mine(store, 'solana');
+    expect(store.getState().lastMineRun?.refusal).toBe('cyber: not allowed');
+    expect(store.getState().lastMineRun?.patternCount).toBe(0);
+  });
+
+  it('reports a response that breaks the contract as a failed run', async () => {
+    const { calls } = stubFetch({ '/api/patterns/mine': () => jsonResponse({ patterns: 'oops' }) });
+    const store = fixtureStore();
+    const before = store.getState().chains.solana.patterns;
+    await mine(store, 'solana');
+    const run = store.getState().lastMineRun;
+    expect(run?.error).toMatch(/^Unexpected response from \/api\/patterns\/mine/);
+    expect(run?.patternCount).toBe(0);
+    expect(store.getState().errors.map((e) => e.source)).toEqual(['POST /api/patterns/mine']);
+    expect(store.getState().chains.solana.patterns).toBe(before);
+    expect(calls).toHaveLength(1);
   });
 });

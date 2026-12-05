@@ -7,6 +7,7 @@ import {
   PROD_CONFIG,
   T0,
   config,
+  mineResponse,
 } from '../__fixtures__/wire.js';
 import type { MineRun } from '../state/store.js';
 import { createStore, initialState } from '../state/store.js';
@@ -132,11 +133,7 @@ describe('PatternsPanel', () => {
       method: 'POST',
       body: { model: 'claude-haiku-5-5' },
     });
-    resolveMine({
-      patterns: [CANDIDATE_PATTERN],
-      trialsEvaluated: 3,
-      usage: { inputTokens: 10, outputTokens: 2, costUsd: 0.001 },
-    });
+    resolveMine(mineResponse({ patterns: [CANDIDATE_PATTERN], trialsEvaluated: 3 }));
     await waitFor(() => {
       expect(screen.getByTestId('mine-button')).toBeEnabled();
     });

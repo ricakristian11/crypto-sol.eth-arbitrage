@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CANDIDATE_PATTERN,
-  PAPER_STATE,
   PATTERN,
   SOLANA_QUOTES,
   health,
+  mineResponse,
 } from '../__fixtures__/wire.js';
 import { jsonResponse, stubFetch } from '../test/helpers.js';
 import {
@@ -12,7 +12,6 @@ import {
   getHealth,
   getPaperTrades,
   getPrices,
-  parseMineResult,
   postMine,
   putChain,
   putPaperSettings,
@@ -125,47 +124,39 @@ describe('request helpers', () => {
   });
 });
 
-describe('parseMineResult', () => {
-  it('reads patterns, refusal, trials and usage from a rich response', () => {
-    const r = parseMineResult({
-      patterns: [PATTERN, CANDIDATE_PATTERN, { bogus: true }],
-      refusal: 'The model declined.',
-      trialsEvaluated: 17,
-      usage: { inputTokens: 1200, outputTokens: 300, costUsd: 0.0123 },
-      model: 'claude-opus-5-5',
-    });
-    expect(r.patterns.map((p) => p.rule.id)).toEqual(['rule-abc', 'rule-def']);
-    expect(r.refusal).toBe('The model declined.');
-    expect(r.trialsEvaluated).toBe(17);
-    expect(r.usage).toEqual({ inputTokens: 1200, outputTokens: 300, costUsd: 0.0123 });
-    expect(r.model).toBe('claude-opus-5-5');
+describe('postMine', () => {
+  it('validates the response with MineResponseWireSchema', async () => {
+    const body = mineResponse();
+    stubFetch({ '/api/patterns/mine': body });
+    expect(await postMine('solana')).toEqual({ ok: true, data: body });
   });
 
-  it('accepts snake_case usage, boolean refusal, stop_reason and a bare array', () => {
-    const r = parseMineResult({
-      rules: [PATTERN],
-      refused: true,
-      usage: { input_tokens: 10, output_tokens: 5 },
-      cost: { usd: 0.5 },
-      source: { model: 'claude-haiku-5-5' },
+  it('reports a contract break instead of showing an empty successful run', async () => {
+    for (const body of [{}, { patterns: 'oops' }, [PATTERN]]) {
+      stubFetch({ '/api/patterns/mine': () => jsonResponse(body) });
+      const res = await postMine('solana');
+      expect(res.ok).toBe(false);
+      if (res.ok) return;
+      expect(res.error.status).toBe(200);
+      expect(res.error.message).toMatch(/^Unexpected response from \/api\/patterns\/mine/);
+    }
+  });
+
+  it('does not silently drop a pattern that fails the schema', async () => {
+    stubFetch({
+      '/api/patterns/mine': () =>
+        jsonResponse({
+          ...mineResponse(),
+          patterns: [PATTERN, CANDIDATE_PATTERN, { bogus: true }],
+        }),
     });
-    expect(r.patterns).toHaveLength(1);
-    expect(r.refusal).not.toBeNull();
-    expect(r.usage).toEqual({ inputTokens: 10, outputTokens: 5, costUsd: 0.5 });
-    expect(r.model).toBe('claude-haiku-5-5');
-    expect(parseMineResult({ stop_reason: 'refusal' }).refusal).not.toBeNull();
-    expect(parseMineResult([PATTERN]).patterns).toHaveLength(1);
-    expect(parseMineResult('junk')).toEqual({
-      patterns: [],
-      refusal: null,
-      trialsEvaluated: null,
-      usage: null,
-      model: null,
-    });
+    const res = await postMine('solana');
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.message).toMatch(/patterns\.2/);
   });
 
   it('posts the model when given and nothing otherwise', async () => {
-    const { calls } = stubFetch({ '/api/patterns/mine': { patterns: [], trialsEvaluated: 0 } });
+    const { calls } = stubFetch({ '/api/patterns/mine': mineResponse() });
     const res = await postMine('solana', 'claude-sonnet-5-5');
     expect(res.ok).toBe(true);
     expect(calls[0]).toEqual({
@@ -175,6 +166,5 @@ describe('parseMineResult', () => {
     });
     await postMine('solana');
     expect(calls[1]?.body).toEqual({});
-    expect(PAPER_STATE.chain).toBe('solana');
   });
 });
