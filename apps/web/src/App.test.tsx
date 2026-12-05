@@ -1,12 +1,14 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LIVE_FEEDS, PROD_CONFIG, T0 } from './__fixtures__/wire.js';
-import { App, ErrorBanner, SimulatedNotice } from './App.js';
+import { LIVE_FEEDS, MODELS, PROD_CONFIG, T0, config, health } from './__fixtures__/wire.js';
+import { App, ErrorBanner, FALLBACK_POLL_MS, SimulatedNotice } from './App.js';
 import { createStore, initialState } from './state/store.js';
+import type { RecordedCall } from './test/helpers.js';
 import { fixtureStore, renderWithStore, stubFetch } from './test/helpers.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('App', () => {
@@ -49,5 +51,48 @@ describe('App', () => {
     expect(screen.getByTestId('error-banner')).toHaveTextContent('GET /api/prices: HTTP 500');
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByTestId('error-banner')).toBeNull();
+  });
+});
+
+/** Advance the fake clock and let the fetches and renders it triggers settle. */
+async function advance(ms: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+const requestsTo = (calls: readonly RecordedCall[], pathname: string): number =>
+  calls.filter((c) => c.url.split('?')[0] === pathname).length;
+
+describe('usePolling: config retry', () => {
+  it('retries a config that failed at page load every 5 s until the miner can render', async () => {
+    vi.useFakeTimers();
+    let apiUp = false;
+    const { calls } = stubFetch({
+      '/api/config': () => (apiUp ? config() : new Response('proxy error', { status: 500 })),
+      '/api/models': MODELS,
+      '/api/health': health(),
+    });
+    // The socket is open, so nothing but the config retry (and the health poll) may fetch.
+    const store = createStore({ ...initialState(), connection: 'open' });
+    renderWithStore(<App />, store);
+    expect(screen.getByTestId('patterns-waiting')).toBeInTheDocument();
+    expect(screen.queryByTestId('model-picker')).toBeNull();
+
+    await advance(FALLBACK_POLL_MS);
+    expect(requestsTo(calls, '/api/config')).toBe(1);
+    expect(screen.getByTestId('patterns-waiting')).toBeInTheDocument();
+
+    apiUp = true;
+    await advance(FALLBACK_POLL_MS);
+    expect(requestsTo(calls, '/api/config')).toBe(2);
+    expect(screen.queryByTestId('patterns-waiting')).toBeNull();
+    expect(screen.getByTestId('model-picker')).toBeInTheDocument();
+    expect(screen.getByTestId('mine-button')).toBeInTheDocument();
+    expect(store.getState().models).toEqual(MODELS);
+
+    // Loaded: the retry stops.
+    await advance(3 * FALLBACK_POLL_MS);
+    expect(requestsTo(calls, '/api/config')).toBe(2);
   });
 });

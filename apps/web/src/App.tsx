@@ -5,7 +5,7 @@
  */
 import { useEffect } from 'react';
 import type { ChainSink } from './state/actions.js';
-import { refreshChain, refreshHealth } from './state/actions.js';
+import { ensureConfig, refreshChain, refreshHealth } from './state/actions.js';
 import { dataSourceFor, useSelector, useStore } from './state/store.js';
 import { ExchangeArea } from './components/ExchangeArea.js';
 import { Header } from './components/Header.js';
@@ -64,11 +64,24 @@ export function ErrorBanner() {
   );
 }
 
-/** Poll REST while the socket is not open, and health periodically (feed statuses, env). */
-export function usePolling() {
+/**
+ * Poll REST while the socket is not open, health periodically (feed statuses, env), and the config
+ * for as long as it has not loaded (the one request in `bootstrap` can fail while the API boots).
+ */
+export function usePolling(socket?: ChainSink) {
   const store = useStore();
   const connection = useSelector((s) => s.connection);
   const chain = useSelector((s) => s.chain);
+  const configMissing = useSelector((s) => s.config === null);
+  useEffect(() => {
+    if (!configMissing) return;
+    const id = setInterval(() => {
+      void ensureConfig(store, socket);
+    }, FALLBACK_POLL_MS);
+    return () => {
+      clearInterval(id);
+    };
+  }, [store, socket, configMissing]);
   useEffect(() => {
     if (connection === 'open') return;
     const id = setInterval(() => {
@@ -89,7 +102,7 @@ export function usePolling() {
 }
 
 export function App({ socket }: { socket?: ChainSink }) {
-  usePolling();
+  usePolling(socket);
   return (
     <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 px-4 py-4">
       <Header socket={socket} />

@@ -37,7 +37,9 @@ errors (dismissable). Dark mode follows `prefers-color-scheme`; all colours are 
   Health is the only REST source of feed statuses: a response replaces the statuses of each chain unless a
   WebSocket envelope with a later server time already did, so the data-source badge stays truthful without a
   socket. A `503` from `/api/health` that carries the usual `HealthWire` body is read like a `200` (the state
-  is shown); any other failure is listed in `error-banner`.
+  is shown); any other failure is listed in `error-banner`. If `GET /api/config` failed at page load it is
+  retried every 5 s until it answers (then the server's active chain is applied and the models are loaded), so
+  the patterns panel never stays on `patterns-waiting`.
 
 ## Dev / prod
 

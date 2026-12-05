@@ -120,6 +120,30 @@ export interface ChainSink {
   setChain(chain: Chain): void;
 }
 
+/**
+ * Loads the public config when it is still missing, i.e. when the request in `bootstrap` failed
+ * (the API was still booting behind the dev proxy, or a load balancer answered one 502). Nothing
+ * else delivers the config, so without this retry the patterns panel would wait for it forever and
+ * the model picker and miner would never render. Called on a timer while `config` is null
+ * (`usePolling`); does what bootstrap would have done with the config: apply the server's active
+ * chain (re-hello and refill the view when it differs) and load the models in dev/beta.
+ */
+export async function ensureConfig(store: Store, socket?: ChainSink): Promise<void> {
+  if (store.getState().config !== null) return;
+  const config = surface(store, 'GET /api/config', await api.getConfig());
+  // A concurrent call (or bootstrap) may have delivered it while this request was in flight.
+  if (config === null || store.getState().config !== null) return;
+  store.dispatch({ type: 'config', config });
+  const tasks: Promise<void>[] = [];
+  if (store.getState().chain !== config.activeChain) {
+    store.dispatch({ type: 'select_chain', chain: config.activeChain });
+    socket?.setChain(config.activeChain);
+    tasks.push(refreshChain(store, config.activeChain));
+  }
+  if (config.llm.enabled) tasks.push(refreshModels(store));
+  await Promise.all(tasks);
+}
+
 /** Switch the view immediately, tell the API (`PUT /api/chain`) and the socket, then refresh. */
 export async function switchChain(store: Store, chain: Chain, socket?: ChainSink): Promise<void> {
   if (store.getState().chain === chain) return;
