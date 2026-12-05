@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Chain } from '@arb/core';
+import type { WsEnvelope } from '@arb/core/wire';
 import {
   CANDIDATE_PATTERN,
   LIVE_FEEDS,
   MODELS,
   PAPER_STATE,
   PATTERN,
+  PROD_CONFIG,
   SIGNALS,
   SOLANA_QUOTES,
   T0,
@@ -20,6 +22,7 @@ import {
   bootstrap,
   ensureConfig,
   mine,
+  receiveEnvelope,
   refreshChain,
   refreshHealth,
   resetPaper,
@@ -71,6 +74,119 @@ const CHAIN_ROUTES = {
   '/api/signals': SIGNALS,
   '/api/patterns': [],
 };
+
+const pathsOf = (calls: readonly { url: string }[]): string[] =>
+  calls.map((c) => c.url.split('?')[0] ?? c.url);
+const chainsOf = (calls: readonly { url: string }[]): string[] => [
+  ...new Set(
+    calls.flatMap((c) => {
+      const chain = new URL(c.url, 'http://localhost').searchParams.get('chain');
+      return chain === null ? [] : [chain];
+    }),
+  ),
+];
+
+describe('bootstrap', () => {
+  it("selects the server's active chain before loading the chain view", async () => {
+    const { calls } = stubFetch({
+      ...CHAIN_ROUTES,
+      '/api/config': config({ activeChain: 'ethereum' }),
+      '/api/health': health(),
+      '/api/models': MODELS,
+    });
+    const store = createStore();
+    expect(store.getState().chain).toBe('solana');
+    await bootstrap(store);
+    const state = store.getState();
+    expect(state.chain).toBe('ethereum');
+    expect(state.config?.activeChain).toBe('ethereum');
+    expect(state.health?.env).toBe('dev');
+    expect(state.models).toEqual(MODELS);
+    // Config and health first, then the models, then one request per chain-scoped endpoint.
+    expect(pathsOf(calls).slice(0, 3).sort()).toEqual([
+      '/api/config',
+      '/api/health',
+      '/api/models',
+    ]);
+    expect(pathsOf(calls).slice(3).sort()).toEqual(Object.keys(CHAIN_ROUTES).sort());
+    // Only the active chain is loaded: selecting it after the refresh would have fetched Solana.
+    expect(chainsOf(calls)).toEqual(['ethereum']);
+    expect(Object.keys(state.chains.ethereum.quotes)).not.toEqual([]);
+    expect(state.chains.solana.quotes).toEqual({});
+    expect(state.errors).toEqual([]);
+  });
+
+  it('asks for neither models nor patterns when the LLM is disabled (prod)', async () => {
+    const { calls } = stubFetch({
+      ...CHAIN_ROUTES,
+      '/api/config': PROD_CONFIG,
+      '/api/health': health({ env: 'prod' }),
+    });
+    const store = createStore();
+    await bootstrap(store);
+    expect(pathsOf(calls)).not.toContain('/api/models');
+    expect(pathsOf(calls)).not.toContain('/api/patterns');
+    expect(store.getState().chains.solana.paperState).toEqual(PAPER_STATE);
+    expect(store.getState().errors).toEqual([]);
+  });
+
+  it('still loads health and the chain view when the config request fails', async () => {
+    const { calls } = stubFetch({
+      ...CHAIN_ROUTES,
+      '/api/config': () => new Response('proxy error', { status: 500 }),
+      '/api/health': health(),
+    });
+    const store = createStore();
+    await bootstrap(store);
+    const state = store.getState();
+    expect(state.config).toBeNull();
+    expect(state.errors.map((e) => `${e.source}: ${e.message}`)).toEqual([
+      'GET /api/config: HTTP 500 from /api/config',
+    ]);
+    expect(state.health?.env).toBe('dev');
+    expect(state.chain).toBe('solana');
+    expect(chainsOf(calls)).toEqual(['solana']);
+    expect(Object.keys(state.chains.solana.quotes).sort()).toEqual(['binance', 'orca', 'raydium']);
+    expect(state.chains.solana.paperState).toEqual(PAPER_STATE);
+  });
+});
+
+describe('receiveEnvelope', () => {
+  const chainChanged = (chain: Chain): WsEnvelope => ({
+    type: 'chain_changed',
+    chain,
+    ts: T0,
+    payload: { chain },
+  });
+
+  it("follows another client's chain switch: re-hello and a REST refresh of the new chain", async () => {
+    const { calls } = stubFetch(CHAIN_ROUTES);
+    const store = fixtureStore();
+    const socket = { setChain: vi.fn<(chain: Chain) => void>() };
+    await receiveEnvelope(store, chainChanged('ethereum'), socket);
+    expect(store.getState().chain).toBe('ethereum');
+    expect(socket.setChain).toHaveBeenCalledExactlyOnceWith('ethereum');
+    expect(pathsOf(calls).sort()).toEqual(Object.keys(CHAIN_ROUTES).sort());
+    expect(chainsOf(calls)).toEqual(['ethereum']);
+  });
+
+  it('does nothing more for the echo of its own switch or for any other envelope', async () => {
+    const { calls } = stubFetch(CHAIN_ROUTES);
+    const store = fixtureStore();
+    const socket = { setChain: vi.fn<(chain: Chain) => void>() };
+    await receiveEnvelope(store, chainChanged('solana'), socket);
+    const tick = SOLANA_QUOTES.map((q) => ({ ...q, mid: q.mid + 1, ts: T0 + 1000 }));
+    await receiveEnvelope(
+      store,
+      { type: 'quotes', chain: 'solana', ts: T0 + 1000, payload: tick },
+      socket,
+    );
+    expect(store.getState().chain).toBe('solana');
+    expect(store.getState().chains.solana.quotes.raydium?.mid).toBe(186.2);
+    expect(socket.setChain).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+});
 
 describe('ensureConfig', () => {
   it('loads a config that failed at bootstrap, follows its chain and loads the models', async () => {
