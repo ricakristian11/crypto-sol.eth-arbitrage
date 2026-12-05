@@ -500,7 +500,8 @@ one on phones:
    data-source badge (LIVE / SIMULATED / MIXED / DOWN, with per-feed health in its tooltip), WebSocket status
    badge, model picker (dev/beta only → `PUT /api/models/selected`).
 2. **Notices**: a "Simulated market data" notice whenever the source is SIMULATED; dismissable API error banner.
-3. **Exchange area**: venue table (buy, sell, LP/taker bps, network fee USD, impact bps, age, source, quote asset)
+3. **Exchange area**: venue table (buy, sell, LP/taker bps, network fee USD, impact bps, age, source, quote asset;
+   a venue whose quote was withdrawn keeps a row without prices that shows its feed health, e.g. `down`)
    and ranked _opportunity cards_ showing gross and mid spread, each fee line, net USD/bps, breakeven, the
    execution class (atomic / inventory) and the gate decision with its reasons, LR prediction and matched patterns.
 4. **Price chart**: mid price per venue over the last 60 minutes of the quotes stream; legend toggles series.

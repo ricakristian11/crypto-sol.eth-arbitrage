@@ -174,10 +174,14 @@ function mergeQuotes(
   current: Record<string, VenueQuoteWire>,
   quotes: readonly VenueQuoteWire[],
 ): Record<string, VenueQuoteWire> {
-  const next = { ...current };
+  // The payload (a WS tick, a snapshot or GET /api/prices) is the complete list of effective quotes
+  // of the chain: a venue it omits has been withdrawn (FeedManager drops the quote of a down venue),
+  // so it must leave the map too. For a venue that is present the newer quote wins, which keeps a
+  // late REST response from overwriting a fresher WS tick.
+  const next: Record<string, VenueQuoteWire> = {};
   for (const q of quotes) {
-    const prev = next[q.venue];
-    if (prev === undefined || q.ts >= prev.ts) next[q.venue] = q;
+    const prev = current[q.venue];
+    next[q.venue] = prev !== undefined && prev.ts > q.ts ? prev : q;
   }
   return next;
 }
@@ -341,6 +345,38 @@ export function dataSourceFor(state: AppState, chain: Chain = state.chain): Data
 
 export function sortedQuotes(slice: ChainSlice, order: (id: string) => number): VenueQuoteWire[] {
   return Object.values(slice.quotes).sort(
+    (a, b) => order(a.venue) - order(b.venue) || a.venue.localeCompare(b.venue),
+  );
+}
+
+/** One line of the venue table: the venue's effective quote (if it has one) and its feed status. */
+export interface VenueRow {
+  venue: string;
+  quote: VenueQuoteWire | null;
+  feed: FeedStatusWire | null;
+}
+
+/**
+ * Every venue that quotes, plus every venue feed (`cex` / `dex`; status ids are venue ids) that has
+ * no effective quote, so a venue the server withdrew stays visible with its health instead of
+ * vanishing. `sim` / `replay` statuses describe a generator, not a venue, and get no row.
+ */
+export function venueRows(
+  quotes: readonly VenueQuoteWire[],
+  feeds: readonly FeedStatusWire[],
+  order: (id: string) => number,
+): VenueRow[] {
+  const feedById = new Map<string, FeedStatusWire>();
+  for (const f of feeds) feedById.set(f.id, f);
+  const rows = new Map<string, VenueRow>();
+  for (const q of quotes) {
+    rows.set(q.venue, { venue: q.venue, quote: q, feed: feedById.get(q.venue) ?? null });
+  }
+  for (const f of feeds) {
+    if (rows.has(f.id) || (f.kind !== 'cex' && f.kind !== 'dex')) continue;
+    rows.set(f.id, { venue: f.id, quote: null, feed: f });
+  }
+  return [...rows.values()].sort(
     (a, b) => order(a.venue) - order(b.venue) || a.venue.localeCompare(b.venue),
   );
 }
