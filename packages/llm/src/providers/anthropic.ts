@@ -17,7 +17,7 @@ import {
   type ModelPricing,
 } from '../models.js';
 import { SYSTEM_PROMPT, buildUserMessage } from '../prompt.js';
-import { LlmOutputSchema, validateProposals, type LlmOutput } from '../schema.js';
+import { LlmOutputSchema, describeIssues, validateProposals, type LlmOutput } from '../schema.js';
 import {
   noopLogger,
   type Effort,
@@ -111,10 +111,17 @@ export interface AnthropicProviderOptions {
   logger?: Logger;
 }
 
+/** `lastError()` of the output format when the text is not JSON at all. */
+export const NOT_JSON_DETAIL = 'output is not valid JSON';
+
 /**
  * `betaZodOutputFormat(LlmOutputSchema)` whose `parse` never throws: the SDK's `parse()` would otherwise
  * raise on the truncated JSON of a `max_tokens` response (or a refusal's partial text) before the
  * caller can read `stop_reason`. With this wrapper `parsed_output` is simply null in those cases.
+ *
+ * `lastError()` says why from a fixed vocabulary (`NOT_JSON_DETAIL`, or schema paths with issue labels).
+ * It never carries the parser's or zod's own message: those quote the input, i.e. model text, and the
+ * detail ends up in an HTTP 502 body and in error logs (docs/SECURITY.md 3.6).
  */
 export function createOutputFormat(): MineOutputFormat & { lastError(): string | null } {
   const base = betaZodOutputFormat(LlmOutputSchema);
@@ -123,15 +130,20 @@ export function createOutputFormat(): MineOutputFormat & { lastError(): string |
     type: 'json_schema',
     schema: base.schema,
     parse: (content) => {
+      let json: unknown;
       try {
-        const out = base.parse(content);
-        lastError = null;
-        return out;
-      } catch (error) {
-        const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-        lastError = redactSecrets(text).slice(0, MAX_DETAIL_CHARS);
+        json = JSON.parse(content);
+      } catch {
+        lastError = NOT_JSON_DETAIL;
         return null;
       }
+      const parsed = LlmOutputSchema.safeParse(json);
+      if (!parsed.success) {
+        lastError = describeIssues(parsed.error.issues).slice(0, MAX_DETAIL_CHARS);
+        return null;
+      }
+      lastError = null;
+      return parsed.data;
     },
     lastError: () => lastError,
   };

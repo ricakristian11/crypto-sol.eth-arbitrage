@@ -74,7 +74,9 @@ search-aware evaluation _none_ of the LLM-proposed strategies survived, while a 
   price row is charged at the highest known rates and logged at warn.
 - `stop_reason === 'refusal'` → logged, returned as `refused { category, explanation }` / `refusal` text,
   shown in the dashboard refusal banner, no rules (never thrown); `max_tokens` → `TruncatedOutputError`;
-  unparseable output → `InvalidOutputError` (both 502 `invalid_model_output`). SDK errors map most-specific-first
+  unparseable output → `InvalidOutputError` (both 502 `invalid_model_output`; the detail is `output is not valid
+JSON` or schema paths with fixed labels such as `notes: expected string`, never the parser's message, which
+  would quote model text). SDK errors map most-specific-first
   to `ProviderError` (502 `provider_error`) carrying status, API error type and request id only, never the key.
 - `usage.iterations` with a `fallback_message` entry marks the response `servedByFallback`; `model` then names
   the model that actually answered, and `usage` / `costUsd` in the mine response cover all attempts.

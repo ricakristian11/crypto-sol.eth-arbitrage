@@ -155,7 +155,7 @@ The later full-code scan verifies each item against `packages/feeds`, `packages/
 
 - [x] `buildDigest()` emits only numbers, booleans and values from closed enums (`Chain`, `VenueId`, `FeatureName`). No free-text field from any external payload (exchange symbol names, pool labels, error messages) reaches the prompt. (packages/core/src/digest.ts + `MarketDigestSchema`; packages/llm/src/prompt.test.ts asserts registry enums only)
 - [x] Venue labels in the digest come from `packages/core/src/venues.ts`, not from feed messages. (packages/llm/src/prompt.ts `venueLines` uses core `venuesForChain`)
-- [x] Model output is never echoed into a later prompt, a log at `info` or above, or the UI without passing the schema; `hypothesis` is rendered as text (React escapes it), never as HTML or Markdown-with-HTML. (packages/llm/src/miner.ts and providers/anthropic.ts log counts/categories only; apps/web renders `hypothesis` as text (no innerHTML))
+- [x] Model output is never echoed into a later prompt, a log at `info` or above, or the UI without passing the schema; `hypothesis` is rendered as text (React escapes it), never as HTML or Markdown-with-HTML. (packages/llm/src/miner.ts and providers/anthropic.ts log counts/categories only; the `InvalidOutputError` detail that reaches the 502 body and the logs is built by `describeIssues` from schema paths and a fixed vocabulary, never from the JSON parser's or zod's message, which quote the input; apps/web renders `hypothesis` as text (no innerHTML))
 - [x] The system prompt is a constant in `packages/llm/src/prompt.ts` with no interpolation. (`buildSystemPrompt` interpolates in-repo constants only; prompt.test.ts asserts it is stable and id/timestamp-free)
 
 ### 3.7 Cost abuse
