@@ -32,6 +32,7 @@ import type * as LlmNamespace from '@arb/llm';
 import { API_VERSION, ConfigError, type AppConfig, type LlmStatusWire } from '../config.js';
 import { HttpError } from '../errors.js';
 import { ChainRuntime, type TickResult } from './chainRuntime.js';
+import { createHistoryRetention, type HistoryRetention } from './historyRetention.js';
 import { PatternRegistry, patternToWire } from './patternRegistry.js';
 import type { MineResponse } from './mineResponse.js';
 
@@ -74,6 +75,7 @@ export class Orchestrator {
   private readonly clock: Clock;
   private readonly loadLlm: LlmLoader;
   private readonly recorder: HistoryRecorder | null;
+  private readonly retention: HistoryRetention | null;
   private readonly emitter: TypedEmitter<OrchestratorEvents>;
   private readonly cex: SharedCexFeeds | undefined;
   private active: Chain;
@@ -106,6 +108,15 @@ export class Orchestrator {
         : new HistoryRecorder({
             dir: config.historyDir,
             root: config.dataDir,
+            logger: this.logger,
+          });
+    this.retention =
+      config.historyDir === null || config.historyRetentionDays === 0
+        ? null
+        : createHistoryRetention({
+            dir: config.historyDir,
+            retentionDays: config.historyRetentionDays,
+            clock: this.clock,
             logger: this.logger,
           });
 
@@ -167,6 +178,8 @@ export class Orchestrator {
     this.started = true;
     this.startedAt = this.clock.now();
     await this.patterns.load();
+    // Expired history goes before the first append; the next prune is at the UTC day rollover.
+    if (this.retention !== null) await this.retention.start();
     if (this.config.llm.enabled) await this.startMiner();
     await Promise.all(CHAINS.map((chain) => this.feeds[chain].start()));
     for (const chain of CHAINS) this.runtimes[chain].start();
@@ -194,6 +207,7 @@ export class Orchestrator {
     }
     for (const chain of CHAINS) this.runtimes[chain].stop();
     await Promise.all(CHAINS.map((chain) => this.feeds[chain].stop()));
+    if (this.retention !== null) await this.retention.stop();
     if (this.recorder !== null) await this.recorder.close();
     await this.patterns.flush();
     this.logger.info({}, 'orchestrator stopped');

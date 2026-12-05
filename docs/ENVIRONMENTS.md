@@ -47,6 +47,7 @@ Rules enforced in code (`crossChecks` in `config.ts`, plus `FeedsConfigSchema` a
 | `TICK_INTERVAL_MS`                                | `1000`                 | orchestrator cycle (100 … 60 000); also the simulator tick (its state advances in sub-steps of ≤ 1 s at any spacing)                   |
 | `HISTORY_MINUTES`                                 | `120`                  | in-memory history window per chain (ring length = minutes × 60 000 / tick, min 60, max 100 000 samples)                                |
 | `HISTORY_DIR`                                     | `<DATA_DIR>/history`   | JSONL append of every market snapshot, one file per chain and UTC day; empty string = off (the CDK stacks and Playwright set it empty) |
+| `HISTORY_RETENTION_DAYS`                          | `7`                    | days of history kept: older `<chain>-<YYYY-MM-DD>.jsonl` files are deleted at start and at each UTC day rollover; `0` = keep forever   |
 | `DATA_DIR`                                        | `data`                 | root that `HISTORY_DIR`, `REPLAY_FILE` and `PATTERNS_FILE` must stay inside; relative to the working directory                         |
 | `PATTERNS_FILE`                                   | under `DATA_DIR`       | JSON persistence of mined patterns (default `<DATA_DIR>/patterns.json`); empty string = in-memory only                                 |
 | `WEB_DIST`                                        |                        | serve the built dashboard from this directory (unset = API only; the Docker image sets `/app/public`)                                  |
@@ -55,6 +56,14 @@ Rules enforced in code (`crossChecks` in `config.ts`, plus `FeedsConfigSchema` a
 | `SIM_SEED`                                        | random                 | deterministic simulation and paper engine when set (0 … 2³²−1; mixed with the chain name per chain)                                    |
 | `ALLOW_SIMULATED_IN_PROD`                         | `false`                | explicit demo override for `FEEDS=simulated` in prod                                                                                   |
 | `LLM_ENABLED`                                     | derived                | read only to reject `true` in prod                                                                                                     |
+
+History recording is on by default outside the CDK stacks: every tick appends one line of about 2.2 kB
+per chain, roughly 190 MB per chain and UTC day at the default 1 s tick (about 380 MB a day for both
+chains; divide by `TICK_INTERVAL_MS / 1000`). `HISTORY_RETENTION_DAYS` keeps the current day plus that
+many days before it, so the default bounds `HISTORY_DIR` at about 3 GB. Only regular files named
+`<chain>-<YYYY-MM-DD>.jsonl` directly inside `HISTORY_DIR` are deleted; anything else there (a replay
+file under another name, for instance) is left alone. Below a tick of about 350 ms a single day file
+exceeds the 512 MiB `REPLAY_FILE` limit.
 
 ### Feeds
 

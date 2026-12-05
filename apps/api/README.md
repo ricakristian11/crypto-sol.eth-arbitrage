@@ -20,7 +20,9 @@ Environment: every variable, its default per `APP_ENV` and the prod rules are in
 message. Extra variables read here: `DATA_DIR` (root that `HISTORY_DIR`, `REPLAY_FILE` and
 `PATTERNS_FILE` must stay inside; default `data`, and the other two default to `<DATA_DIR>/history`
 and `<DATA_DIR>/patterns.json`), `PATTERNS_FILE` (JSON persistence of the pattern registry, empty = off), `WEB_DIST` (serve the built dashboard), `TRUST_PROXY` (ALB/VPC CIDRs),
-`WS_MAX_CONNECTIONS` (100), `WS_MAX_CONNECTIONS_PER_IP` (5), `ALLOW_SIMULATED_IN_PROD`.
+`WS_MAX_CONNECTIONS` (100), `WS_MAX_CONNECTIONS_PER_IP` (5), `ALLOW_SIMULATED_IN_PROD`,
+`HISTORY_RETENTION_DAYS` (7; recorder files older than that are deleted at start and at each UTC
+day rollover, 0 = keep forever).
 `GET /api/config` is the redacted public view; keys never leave the process.
 
 ## Endpoints (JSON; `?chain=solana|ethereum` defaults to the active chain)
