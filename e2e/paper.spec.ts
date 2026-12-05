@@ -75,15 +75,23 @@ test.describe('step 4: paper trading', () => {
       .poll(async () => (await getJson<PaperStateWire>(page.request, STATE)).settings.autoTrade)
       .toBe(false);
 
+    // The whole confirmation is driven from the keyboard: focus must follow the control instead
+    // of dropping to <body> when the button and the prompt replace each other.
     await expect(page.getByTestId('reset-confirm')).toHaveCount(0);
     await page.getByTestId('reset-button').click();
     await expect(page.getByTestId('reset-confirm')).toBeVisible();
-    await page.getByTestId('reset-confirm-no').click();
+    await expect(page.getByTestId('reset-confirm-no')).toBeFocused();
+    await page.keyboard.press('Enter'); // Cancel
     await expect(page.getByTestId('reset-confirm')).toHaveCount(0);
+    await expect(page.getByTestId('reset-button')).toBeFocused();
 
-    await page.getByTestId('reset-button').click();
-    await page.getByTestId('reset-confirm-yes').click();
+    await page.keyboard.press('Enter'); // reopen the prompt
+    await expect(page.getByTestId('reset-confirm-no')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByTestId('reset-confirm-yes')).toBeFocused();
+    await page.keyboard.press('Enter'); // Yes, reset
     await expect(page.getByTestId('reset-confirm')).toHaveCount(0);
+    await expect(page.getByTestId('reset-button')).toBeFocused();
     await expect(page.getByTestId('reset-button')).toBeEnabled();
 
     await expect(page.getByTestId('trades-empty')).toHaveText('No paper trades yet.');
