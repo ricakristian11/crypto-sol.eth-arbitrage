@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import type { CostMeter } from '../cost.js';
-import { usageFromResponse } from '../cost.js';
+import { estimateCostUsd, usageFromResponse, zeroUsage } from '../cost.js';
 import {
   InvalidOutputError,
   LlmError,
@@ -9,10 +9,22 @@ import {
   TruncatedOutputError,
   type ProviderErrorKind,
 } from '../errors.js';
-import { findModel, type ModelId, type ModelInfo } from '../models.js';
+import {
+  CONSERVATIVE_PRICING,
+  findPricing,
+  type ModelId,
+  type ModelInfo,
+  type ModelPricing,
+} from '../models.js';
 import { SYSTEM_PROMPT, buildUserMessage } from '../prompt.js';
 import { LlmOutputSchema, validateProposals, type LlmOutput } from '../schema.js';
-import { noopLogger, type Effort, type Logger, type MiningProvider } from '../types.js';
+import {
+  noopLogger,
+  type Effort,
+  type Logger,
+  type MiningProvider,
+  type TokenUsage,
+} from '../types.js';
 
 /** Sized for a handful of rules plus thinking; a constant, never derived from a request. */
 export const MAX_OUTPUT_TOKENS = 16_000;
@@ -43,12 +55,26 @@ export interface MineRequestParams {
   fallbacks?: Anthropic.Beta.BetaFallbacksParam;
 }
 
+/**
+ * One entry of `usage.iterations` (`BetaMessageIterationUsage`, `BetaFallbackMessageIterationUsage`, ...
+ * are assignable): the tokens of one attempt and the model that ran it.
+ */
+export interface IterationUsageLike {
+  type: string;
+  /** Absent on entry types that carry no model; null when the API does not name one. */
+  model?: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens: number | null;
+  cache_creation_input_tokens: number | null;
+}
+
 export interface UsageLike {
   input_tokens: number;
   output_tokens: number;
   cache_read_input_tokens: number | null;
   cache_creation_input_tokens: number | null;
-  iterations: readonly { type: string }[] | null;
+  iterations: readonly IterationUsageLike[] | null;
 }
 
 /** The fields of `stop_details` the provider reads (`BetaRefusalStopDetails` is assignable). */
@@ -239,6 +265,48 @@ function hasFallbackIteration(usage: UsageLike): boolean {
   return (usage.iterations ?? []).some((it) => it.type === 'fallback_message');
 }
 
+export interface BilledUsage {
+  /** Tokens summed over every attempt. */
+  usage: TokenUsage;
+  costUsd: number;
+  /** Models that ran an attempt but have no price row; charged at `CONSERVATIVE_PRICING`. */
+  unpriced: string[];
+}
+
+/**
+ * What a response cost. With server-side fallbacks the top-level `usage` covers only the attempt that
+ * produced the returned message, so `usage.iterations` is the source of truth: every entry is priced at
+ * the rates of the model that ran it (a declined attempt at the requested model's, the fallback attempt
+ * at the fallback model's). Attempts declined before any output are counted too, which keeps the meter
+ * an upper bound. Without iterations the top-level usage is priced at the response's model.
+ */
+export function billedUsage(response: MineResponse, requested: ModelInfo): BilledUsage {
+  const unpriced: string[] = [];
+  const pricingOf = (id: string): ModelPricing => {
+    const known = id === requested.id ? requested : findPricing(id);
+    if (known !== undefined) return known;
+    if (!unpriced.includes(id)) unpriced.push(id);
+    return CONSERVATIVE_PRICING;
+  };
+  const attempts: { usage: TokenUsage; model: string }[] =
+    response.usage.iterations === null || response.usage.iterations.length === 0
+      ? [{ usage: usageFromResponse(response.usage), model: response.model }]
+      : response.usage.iterations.map((entry) => ({
+          usage: usageFromResponse(entry),
+          model: entry.model ?? (entry.type === 'fallback_message' ? response.model : requested.id),
+        }));
+  const usage = zeroUsage();
+  let costUsd = 0;
+  for (const attempt of attempts) {
+    usage.inputTokens += attempt.usage.inputTokens;
+    usage.outputTokens += attempt.usage.outputTokens;
+    usage.cacheReadInputTokens += attempt.usage.cacheReadInputTokens;
+    usage.cacheCreationInputTokens += attempt.usage.cacheCreationInputTokens;
+    costUsd += estimateCostUsd(attempt.usage, pricingOf(attempt.model));
+  }
+  return { usage, costUsd, unpriced };
+}
+
 export function createAnthropicProvider(options: AnthropicProviderOptions): MiningProvider {
   const logger = options.logger ?? noopLogger;
   const meter = options.costMeter;
@@ -289,9 +357,15 @@ export function createAnthropicProvider(options: AnthropicProviderOptions): Mini
       }
 
       // Billed regardless of outcome, so record first.
-      const usage = usageFromResponse(response.usage);
-      const pricing = findModel(response.model) ?? model;
-      const costUsd = meter.record(usage, pricing);
+      const billed = billedUsage(response, model);
+      const usage = billed.usage;
+      const costUsd = meter.recordUsd(billed.costUsd);
+      for (const unpriced of billed.unpriced) {
+        logger.warn(
+          { model: unpriced, requestedModel: model.id },
+          'no price row for a model that served the request; metered at the highest known rates',
+        );
+      }
       const servedByFallback = hasFallbackIteration(response.usage);
       const base = { model: response.model, usage, costUsd, servedByFallback };
 

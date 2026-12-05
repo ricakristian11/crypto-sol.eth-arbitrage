@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { UnknownModelError } from './errors.js';
 import {
   CACHE_WRITE_MULTIPLIER,
+  CONSERVATIVE_PRICING,
   DEFAULT_MODEL,
+  FALLBACK_ONLY_PRICING,
   MODELS,
   MODEL_IDS,
   PRICING_AS_OF,
   findModel,
+  findPricing,
   getModel,
   isAllowedModel,
   listModels,
@@ -68,6 +71,23 @@ describe('model allow-list', () => {
     expect(previous.notes).not.toMatch(/[Mm]ost capable/);
     expect(previous.notes).toMatch(/30-day/);
     expect(getModel('claude-haiku-5-5').notes).toMatch(/[Nn]o server-side fallback/);
+  });
+
+  it('prices the fallback-only serving model and has a conservative row for unknown ones', () => {
+    // claude-opus-4-8 is a permitted server-side fallback target but must stay unselectable.
+    expect(FALLBACK_ONLY_PRICING).toEqual({
+      'claude-opus-4-8': { inputUsdPerMTok: 5, outputUsdPerMTok: 25, cacheReadUsdPerMTok: 0.5 },
+    });
+    for (const id of Object.keys(FALLBACK_ONLY_PRICING)) expect(isAllowedModel(id)).toBe(false);
+    expect(findPricing('claude-opus-4-8')).toBe(FALLBACK_ONLY_PRICING['claude-opus-4-8']);
+    expect(findPricing('claude-sonnet-5')).toBe(getModel('claude-sonnet-5'));
+    expect(findPricing('claude-next-9')).toBeUndefined();
+    expect(findPricing('toString')).toBeUndefined();
+    expect(CONSERVATIVE_PRICING).toEqual({
+      inputUsdPerMTok: 10,
+      outputUsdPerMTok: 50,
+      cacheReadUsdPerMTok: 0.5,
+    });
   });
 
   it('isAllowedModel / getModel / findModel', () => {

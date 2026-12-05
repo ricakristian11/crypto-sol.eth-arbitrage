@@ -18,6 +18,9 @@ is the only env-aware helper here). Paper trading only: no keys, no signing, no 
 | `claude-sonnet-5`   | sonnet | 2 / 10 / 0.20      | no              | previous generation                                  |
 
 Cache writes are billed at 1.25x input. `MODELS`, `DEFAULT_MODEL`, `isAllowedModel`, `getModel`.
+`FALLBACK_ONLY_PRICING` holds price-only rows for models that can serve a server-side fallback without
+being selectable (`claude-opus-4-8`: 5 / 25 / 0.50); `CONSERVATIVE_PRICING` (the highest known rate per
+component) is charged for a serving model with no row at all.
 
 ## Request shape (`providers/anthropic.ts`)
 
@@ -42,7 +45,9 @@ error type and request id only: never the key, headers or request body.
 - Stable system prompt built only from core constants (features, limits, venue registry); the user message
   is the digest validated by `MarketDigestSchema` (enums and numbers only, unknown keys stripped).
 - `CostMeter`: budget checked before each call (projected worst case: prompt + `max_tokens` at list
-  price) and spend recorded after (actual `usage`, cache reads priced separately); resets at 00:00 UTC.
+  price) and spend recorded after (cache reads priced separately); resets at 00:00 UTC. A fallback-served
+  response is metered from `usage.iterations`: every attempt at the rates of the model that ran it
+  (`billedUsage`), not from the top-level `usage`, which covers the returned message only.
 - `createMiner` enforces the allow-list on `overrides.model`, caps rules to `maxRulesPerRun`, allows one
   run in flight, and attaches `runId` (`run_` + FNV-1a of the digest) and the digest window to each result.
 

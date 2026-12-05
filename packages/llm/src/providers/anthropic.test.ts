@@ -4,7 +4,7 @@ import { PatternRuleSchema, type Expr } from '@arb/core';
 import { describe, expect, it } from 'vitest';
 import { fakeClient, output, pattern, reply } from '../__fixtures__/anthropic.js';
 import { fixtureDigest } from '../__fixtures__/digest.js';
-import { createCostMeter } from '../cost.js';
+import { createCostMeter, type CostMeter } from '../cost.js';
 import {
   BudgetExceededError,
   InvalidOutputError,
@@ -32,7 +32,7 @@ const haiku = getModel('claude-haiku-5-5');
 function setup(
   client: AnthropicParseClient,
   budget = 5,
-): { provider: ReturnType<typeof createAnthropicProvider>; logs: object[] } {
+): { provider: ReturnType<typeof createAnthropicProvider>; logs: object[]; meter: CostMeter } {
   const logs: object[] = [];
   const logger: Logger = {
     debug: () => undefined,
@@ -44,7 +44,11 @@ function setup(
     dailyBudgetUsd: budget,
     clock: () => Date.UTC(2026, 9, 31, 12),
   });
-  return { provider: createAnthropicProvider({ client, costMeter, logger }), logs };
+  return {
+    provider: createAnthropicProvider({ client, costMeter, logger }),
+    logs,
+    meter: costMeter,
+  };
 }
 
 describe('createAnthropicProvider request shape', () => {
@@ -162,21 +166,128 @@ describe('createAnthropicProvider outcomes', () => {
     expect(logs).toEqual([]);
   });
 
-  it('flags a fallback-served response and prices it at the serving model when known', async () => {
+  it('meters every attempt of a fallback-served run at its own model rates (usage.iterations)', async () => {
+    // Opus 5.5 declined after 4000 output tokens; the server re-ran the request on claude-opus-4-8,
+    // which is a permitted fallback target but not a selectable model.
     const fake = fakeClient((params) =>
       reply(params, {
         output: output([pattern()]),
-        model: 'claude-sonnet-5-5',
-        servedByFallback: true,
-        usage: { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 0 },
+        model: 'claude-opus-4-8',
+        usage: {
+          input_tokens: 3000,
+          output_tokens: 6000,
+          iterations: [
+            {
+              type: 'message',
+              model: 'claude-opus-5-5',
+              input_tokens: 3000,
+              output_tokens: 4000,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 0,
+            },
+            {
+              type: 'fallback_message',
+              model: 'claude-opus-4-8',
+              input_tokens: 3000,
+              output_tokens: 6000,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 0,
+            },
+          ],
+        },
+      }),
+    );
+    const { provider, logs, meter } = setup(fake.client);
+    const result = await provider.mine({ model: opus, digest, effort: 'medium' });
+    expect(result.servedByFallback).toBe(true);
+    expect(result.model).toBe('claude-opus-4-8');
+    // declined attempt on opus 5.5: 3000*4 + 4000*20 = 92000 micro-USD
+    // serving attempt on opus 4.8:  3000*5 + 6000*25 = 165000 micro-USD
+    expect(result.costUsd).toBeCloseTo(0.257, 10);
+    expect(meter.spentToday()).toBeCloseTo(0.257, 10);
+    expect(meter.callsToday()).toBe(1);
+    expect(result.usage).toEqual({
+      inputTokens: 6000,
+      outputTokens: 10_000,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+    });
+    expect(logs).toEqual([]);
+  });
+
+  it('prices a sticky fallback turn (a single fallback_message entry) at the serving model', async () => {
+    const fake = fakeClient((params) =>
+      reply(params, {
+        output: output([pattern()]),
+        model: 'claude-sonnet-5',
+        usage: {
+          input_tokens: 1000,
+          output_tokens: 100,
+          iterations: [
+            {
+              type: 'fallback_message',
+              model: 'claude-sonnet-5',
+              input_tokens: 1000,
+              output_tokens: 100,
+              cache_read_input_tokens: 2000,
+              cache_creation_input_tokens: 0,
+            },
+          ],
+        },
+      }),
+    );
+    const { provider } = setup(fake.client);
+    const result = await provider.mine({
+      model: getModel('claude-sonnet-5-5'),
+      digest,
+      effort: 'medium',
+    });
+    expect(result.servedByFallback).toBe(true);
+    // sonnet 5: 1000*2 + 100*10 + 2000*0.20 = 3400 micro-USD (cache reads from the iteration entry)
+    expect(result.costUsd).toBeCloseTo(0.0034, 10);
+  });
+
+  it('falls back to top-level usage at the response model when iterations is null', async () => {
+    const fake = fakeClient((params) =>
+      reply(params, {
+        output: output([pattern()]),
+        model: 'claude-opus-4-8',
+        usage: { input_tokens: 3000, output_tokens: 6000, iterations: null },
       }),
     );
     const { provider } = setup(fake.client);
     const result = await provider.mine({ model: opus, digest, effort: 'medium' });
-    expect(result.servedByFallback).toBe(true);
-    expect(result.model).toBe('claude-sonnet-5-5');
-    // sonnet 5.5: 1000*2 + 100*10 = 3000 micro-USD
-    expect(result.costUsd).toBeCloseTo(0.003, 10);
+    expect(result.servedByFallback).toBe(false);
+    // opus 4.8 rates, not the requested model's: 3000*5 + 6000*25 = 165000 micro-USD
+    expect(result.costUsd).toBeCloseTo(0.165, 10);
+  });
+
+  it('prices an unknown serving model conservatively and logs a warning', async () => {
+    const fake = fakeClient((params) =>
+      reply(params, {
+        output: output([pattern()]),
+        model: 'claude-next-9',
+        usage: {
+          input_tokens: 1000,
+          output_tokens: 1000,
+          iterations: [
+            {
+              type: 'fallback_message',
+              model: 'claude-next-9',
+              input_tokens: 1000,
+              output_tokens: 1000,
+              cache_read_input_tokens: 1000,
+              cache_creation_input_tokens: 0,
+            },
+          ],
+        },
+      }),
+    );
+    const { provider, logs } = setup(fake.client);
+    const result = await provider.mine({ model: haiku, digest, effort: 'low' });
+    // highest known rates: 1000*10 + 1000*50 + 1000*0.50 = 60500 micro-USD (never haiku's $0.10 / $0.50)
+    expect(result.costUsd).toBeCloseTo(0.0605, 10);
+    expect(logs).toEqual([{ model: 'claude-next-9', requestedModel: 'claude-haiku-5-5' }]);
   });
 
   it('surfaces a refusal with its category instead of throwing, and still meters the cost', async () => {
