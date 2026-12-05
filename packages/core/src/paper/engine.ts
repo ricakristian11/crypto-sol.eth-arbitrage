@@ -56,6 +56,12 @@ export type ConsiderResult = (typeof CONSIDER_RESULTS)[number];
  * Paper execution engine for one chain (ARCHITECTURE §3.5). Holds virtual balances per venue as bigint,
  * schedules gated opportunities with chain latency, re-prices them from history, and records trades.
  * Deterministic given the injected Rng and the sequence of calls. There is no signer: nothing is ever sent.
+ *
+ * Inventory (CEX-leg) fills are rebalanced in the same settlement: the base bought on the buy venue
+ * is moved to the sell venue and the notional is moved back, which is the operation `rebalanceCostBps`
+ * pays for. Venues therefore keep their seeded split and a one-directional flow cannot drain one.
+ * The transfer is instantaneous in this model: bridge / withdrawal time is not simulated, so funds
+ * are never "in transit" (reservations still stop concurrent pending executions from sharing them).
  */
 export class PaperEngine {
   readonly venues: readonly Venue[];
@@ -311,7 +317,7 @@ export class PaperEngine {
   ): PaperTrade {
     this.release(this.reservedQuote, p.opp.buyVenue, p.reservedQuote);
     if (p.reservedBase > 0n) this.release(this.reservedBase, p.opp.sellVenue, p.reservedBase);
-    this.applyBalances(p.opp, status, realizedNetUsd, baseAmount);
+    this.applyBalances(p.opp, status, realizedNetUsd);
     this.inFlight.delete(p.pairKey);
     const trade: PaperTrade = {
       id: p.id,
@@ -367,29 +373,37 @@ export class PaperEngine {
   /**
    * Atomic: both legs execute from one wallet in one transaction, so the quote leaves the buy venue
    * and returns there plus the net; nothing is parked on the sell venue and base never rests.
-   * Inventory: base moves from the sell venue to the buy venue, quote the other way.
+   * Inventory: the trade moves `baseAmount` from the sell venue to the buy venue and the notional
+   * (plus the net) the other way; the rebalance that the realised net was already charged for then
+   * moves the base and the notional back. Netted, only the sell venue's quote changes, by the
+   * realised net, and base is untouched on both venues.
    * Reverted/failed: only the network fees leave the buy venue.
    */
-  private applyBalances(
-    opp: Opportunity,
-    status: TradeStatus,
-    realizedNetUsd: number,
-    baseAmount: bigint,
-  ): void {
+  private applyBalances(opp: Opportunity, status: TradeStatus, realizedNetUsd: number): void {
     const buy = this.balance(opp.buyVenue);
     const sell = this.balance(opp.sellVenue);
     if (status !== 'filled') {
       buy.quote += this.usdToQuote(realizedNetUsd);
       return;
     }
+    const net = this.usdToQuote(realizedNetUsd);
     if (opp.executionClass === 'atomic') {
-      buy.quote += this.usdToQuote(realizedNetUsd);
+      buy.quote += net;
       return;
     }
-    buy.quote -= this.usdToQuote(opp.notionalUsd);
-    sell.quote += this.usdToQuote(opp.notionalUsd + realizedNetUsd);
-    buy.base += baseAmount;
-    sell.base -= baseAmount;
+    // Trade:     buy.quote −= N, buy.base += baseAmount, sell.base −= baseAmount, sell.quote += N + net
+    // Rebalance: buy.base −= baseAmount, sell.base += baseAmount, sell.quote −= N, buy.quote += N
+    const sellFree = this.availableQuote(opp.sellVenue);
+    if (net >= 0n || sellFree + net >= 0n) {
+      sell.quote += net;
+      return;
+    }
+    // A loss larger than the sell venue's free quote: it can only send back what it has, so the
+    // shortfall stays out of the notional returned to the buy venue (which held at least N for
+    // this execution). The loss is booked in full and neither ledger goes negative.
+    const fromSell = sellFree > 0n ? sellFree : 0n;
+    sell.quote -= fromSell;
+    buy.quote += net + fromSell;
   }
 
   private pushEquity(ts: number): void {

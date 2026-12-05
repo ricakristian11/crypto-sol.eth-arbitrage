@@ -44,9 +44,11 @@ DEX→DEX on one chain is **atomic**: after `latencyMs` both legs are re-priced 
 state after the send; if the re-priced net ≤ 0 the transaction reverts and only the network fees are lost. Both
 legs execute from one wallet, so the quote leaves the buy venue's balance and returns there plus the net (nothing
 is parked on the sell venue). Any CEX leg makes the trade **inventory**: both legs fill at the re-priced levels,
-win or lose, base moves from the sell venue to the buy venue and quote the other way, with a `rebalanceCostBps`
-(default 2) charge; if the re-priced leg needs more base than the sell venue holds, the execution fails (fees
-only). A leg whose quote at the re-pricing time is older than the chain's max quote age (a stalled feed) has no
+win or lose, with a `rebalanceCostBps` (default 2) charge, and the fill is rebalanced in the same settlement (the
+bought base moves to the sell venue, the notional moves back), so the sell venue's quote changes by the realised
+net and nothing else moves: venues keep their seeded split and a one-directional flow cannot drain one. Transfer
+time is not modelled (the rebalance is instantaneous). If the re-priced leg needs more base than the sell venue
+holds, the execution fails (fees only). A leg whose quote at the re-pricing time is older than the chain's max quote age (a stalled feed) has no
 usable quote: the execution fails (fees only) and no training sample is recorded. An independent fill failure
 (competition) costs the network fees only and its probability grows with the
 expected net: `min(max, base + slope × expectedNetBps)`. One execution per venue pair is in flight at a time, and

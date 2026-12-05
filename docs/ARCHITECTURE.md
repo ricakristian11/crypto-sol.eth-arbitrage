@@ -201,7 +201,11 @@ input, and `VenueQuoteWireSchema` (API payloads, replay files) requires positive
      sample, so a stall is never settled or trained at the frozen price.
   4. Atomic (DEX→DEX): if the re-priced net ≤ 0 the transaction _reverts_: only the network fee is lost.
      Inventory (DEX↔CEX): both legs fill at the re-priced levels, win or lose; a leg the sell venue cannot
-     fund fails (fees only).
+     fund fails (fees only). A filled inventory trade is rebalanced in the same settlement, which is what
+     `rebalanceCostBps` pays for: the base bought on the buy venue moves to the sell venue and the notional
+     moves back, so the net effect on the ledgers is `sell.quote += realizedNet` and every venue keeps its
+     seeded split (a one-directional flow cannot drain a venue into `rejected:balance`). Transfer time is not
+     modelled: the rebalance is instantaneous, funds are never in transit.
   5. Independent fill-failure probability per chain (competition from other searchers) → revert cost only:
      `min(cap, base + slope × expectedNetBps)` (Solana 0.25 + 0.01/bps, cap 0.55; Ethereum 0.40 + 0.015/bps,
      cap 0.80). Defaults are anchored to published measurements: a 2026 Binance/Uniswap simulation study

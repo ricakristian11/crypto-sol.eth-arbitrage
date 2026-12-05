@@ -223,6 +223,41 @@ describe('end-to-end simulated session (simulator → opportunities → history 
     TIMEOUT_MS * 2,
   );
 
+  it(
+    'long run (Solana, 8 simulated hours, seed 7): balance rejections do not accumulate and no venue drains',
+    () => {
+      // Inventory fills were charged the rebalance cost but never rebalanced: with a structurally
+      // one-sided flow (buy on a CEX, sell on a DEX) venues drained until 45 % of the gate-passing
+      // opportunities were rejected for balance and binance was left with ≈ 57 USDC of its 5 000.
+      const r = runSimulatedSession({
+        chain: 'solana',
+        seed: 7,
+        ticks: 8 * 3_600,
+        keepSnapshots: false,
+      });
+      const c = r.considerResults;
+      expect(Object.values(c).reduce((a, b) => a + b, 0)).toBe(r.opportunitiesConsidered);
+      const passedGate = c.scheduled + c['rejected:balance'] + c['rejected:in-flight'];
+      expect(c.scheduled).toBeGreaterThan(500);
+      expect(c['rejected:balance'] / passedGate).toBeLessThan(0.02);
+      expect(r.state.metrics.trades).toBe(c.scheduled - r.state.inFlight);
+      // balances only move by realised PnL: every venue still funds several notionals and holds its base
+      const seedBase = Object.values(r.state.balances).reduce((a, b) => a + b.base, 0n) / 7n;
+      for (const [venue, b] of Object.entries(r.state.balances)) {
+        expect(Number(b.quote) / 1e6, `${venue} quote`).toBeGreaterThan(4_000);
+        expect(b.base, `${venue} base`).toBe(seedBase);
+      }
+      expectNonNegativeLedger(r.state);
+      // equity = start + realised PnL + mark-to-market of the unchanged base inventory
+      const baseUnits = Number(seedBase) / 1e9;
+      const startMid = 5_000 / baseUnits;
+      const markToMarket = 7 * baseUnits * ((r.state.markMidUsd ?? 0) - startMid);
+      expect(r.state.inventoryPnlUsd).toBeCloseTo(markToMarket, 2);
+      expect(r.state.pnlUsd).toBeCloseTo(r.state.realizedPnlUsd + markToMarket, 2);
+    },
+    TIMEOUT_MS,
+  );
+
   it('skips training samples whose re-pricing would use a quote older than the freshness bound', () => {
     // binance never updates after the first tick. Its pairs are tradeable while that quote is ≤ 5 s old
     // (ticks 0–5); a candidate from tick 5 would be re-priced at tick 6 against the 6 s old quote. Such a
