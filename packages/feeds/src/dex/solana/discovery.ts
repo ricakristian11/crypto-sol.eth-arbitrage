@@ -20,7 +20,21 @@ export const RAYDIUM_POOL_INFO_URL =
   '&poolType=standard&poolSortField=liquidity&sortType=desc&pageSize=1&page=1';
 export const RAYDIUM_POOL_KEYS_URL = `https://${RAYDIUM_API_HOST}/pools/key/ids?ids=`;
 export const ORCA_POOLS_URL = `https://${ORCA_API_HOST}/v2/solana/pools`;
-export const METEORA_POOLS_URL = `https://${METEORA_API_HOST}/pools`;
+/**
+ * `GET /pools` is paginated (10 rows of ~138 000 by default), so the SOL/USDC pools are selected
+ * server-side by exact mint, blacklisted pools are dropped and the deepest come first (`filter_by`,
+ * `sort_by`, `page_size` as in the API's OpenAPI document, `/api-docs/openapi.json`). Only the
+ * SOL-as-X ordering is requested: it holds the deep pools (the USDC-as-X ones are ~20× smaller),
+ * and the documented multi-value form `token_x=[a|b]` matched nothing when tried against the live
+ * API on 2026-12-05.
+ */
+export const METEORA_POOLS_URL =
+  `https://${METEORA_API_HOST}/pools?` +
+  new URLSearchParams({
+    filter_by: `token_x=${SOL.address} && token_y=${USDC_SOLANA.address} && is_blacklisted=false`,
+    sort_by: 'tvl:desc',
+    page_size: '20',
+  }).toString();
 
 export const DEFAULT_DISCOVERY_TTL_MS = 5 * 60 * 1000;
 export const DEFAULT_DISCOVERY_MAX_BYTES = 8 * 1024 * 1024;
@@ -72,23 +86,20 @@ export const OrcaPoolSchema = z.object({
 });
 export const OrcaPoolsSchema = z.object({ data: z.array(z.unknown()) });
 
+/** `PoolResponse` of the DLMM datapi: mints sit under `token_x` / `token_y`, fees under `pool_config`. */
 export const MeteoraPoolSchema = z.object({
   address: base58,
-  mint_x: base58,
-  mint_y: base58,
-  bin_step: z.number().int().positive(),
-  /** Percent, e.g. "0.2". Optional: the on-chain base factor is authoritative. */
-  base_fee_percentage: numberish.optional(),
-  liquidity: numberish.optional(),
-  tvl: numberish.optional(),
+  token_x: z.object({ address: base58 }),
+  token_y: z.object({ address: base58 }),
+  pool_config: z.object({
+    bin_step: z.number().int().positive(),
+    /** Percent, e.g. 0.2 for 20 bps. */
+    base_fee_pct: z.number().nonnegative(),
+  }),
+  tvl: z.number().nonnegative(),
+  is_blacklisted: z.boolean().optional(),
 });
-/** The datapi wraps the list; the legacy endpoint returned a bare array. Both are accepted. */
-export const MeteoraPoolsSchema = z.union([
-  z.array(z.unknown()),
-  z.object({ data: z.array(z.unknown()) }),
-  z.object({ pairs: z.array(z.unknown()) }),
-  z.object({ pools: z.array(z.unknown()) }),
-]);
+export const MeteoraPoolsSchema = z.object({ data: z.array(z.unknown()) });
 
 export interface RaydiumPoolInfo {
   venue: 'raydium';
@@ -121,7 +132,8 @@ export interface MeteoraPoolInfo {
   mintY: string;
   baseIsX: boolean;
   binStep: number;
-  feeBps: number | null;
+  /** Base fee as listed by the API; the adapter prices with the on-chain base factor instead. */
+  feeBps: number;
   tvlUsd: number;
 }
 
@@ -304,34 +316,25 @@ export class PoolDiscovery {
   private async loadMeteora(signal?: AbortSignal): Promise<MeteoraPoolInfo> {
     const url = this.options.urls?.meteora ?? METEORA_POOLS_URL;
     const body = await this.get(url, METEORA_API_HOST, MeteoraPoolsSchema, signal);
-    const list = Array.isArray(body)
-      ? body
-      : 'data' in body
-        ? body.data
-        : 'pairs' in body
-          ? body.pairs
-          : body.pools;
     let best: MeteoraPoolInfo | null = null;
-    for (const raw of list) {
+    for (const raw of body.data) {
       const parsed = MeteoraPoolSchema.safeParse(raw);
       if (!parsed.success) continue;
       const pool = parsed.data;
-      if (!isSolUsdcPair(pool.mint_x, pool.mint_y)) continue;
-      const tvlSource = pool.tvl ?? pool.liquidity;
-      const tvlUsd = tvlSource === undefined ? 0 : toNonNegativeNumber(tvlSource, 'tvl');
-      if (best === null || tvlUsd > best.tvlUsd) {
+      const mintX = pool.token_x.address;
+      const mintY = pool.token_y.address;
+      // The mints are re-checked here: the server-side filter is a convenience, not a guarantee.
+      if (pool.is_blacklisted === true || !isSolUsdcPair(mintX, mintY)) continue;
+      if (best === null || pool.tvl > best.tvlUsd) {
         best = {
           venue: 'meteora',
           address: pool.address,
-          mintX: pool.mint_x,
-          mintY: pool.mint_y,
-          baseIsX: pool.mint_x === SOL.address,
-          binStep: pool.bin_step,
-          feeBps:
-            pool.base_fee_percentage === undefined
-              ? null
-              : toNonNegativeNumber(pool.base_fee_percentage, 'base_fee_percentage') * 100,
-          tvlUsd,
+          mintX,
+          mintY,
+          baseIsX: mintX === SOL.address,
+          binStep: pool.pool_config.bin_step,
+          feeBps: pool.pool_config.base_fee_pct * 100,
+          tvlUsd: pool.tvl,
         };
       }
     }

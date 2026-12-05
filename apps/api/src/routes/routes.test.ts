@@ -266,6 +266,13 @@ describe('paper routes', () => {
     expect(after.metrics.trades).toBe(0);
     expect(after.lastTrades).toEqual([]);
     expect(after.settings.notionalUsd).toBe(1_000);
+    // The ledger is re-seeded at the last observed mid in the same call: the response must not
+    // show an empty $0.00 ledger until the next tick.
+    expect(after.startingEquityUsd).toBeCloseTo(70_000, 0);
+    expect(after.equityUsd).toBeCloseTo(after.startingEquityUsd, 6);
+    expect(after.pnlUsd).toBeCloseTo(0, 6);
+    expect(after.equityCurve).toHaveLength(1);
+    for (const bal of Object.values(after.balances)) expect(BigInt(bal.quote)).toBeGreaterThan(0n);
     expect(
       (await app.inject({ method: 'POST', url: '/api/paper/reset', payload: { x: 1 } })).statusCode,
     ).toBe(400);

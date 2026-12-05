@@ -6,14 +6,16 @@ import type { CexFeed } from './cex/common.js';
 import { EthereumDexAdapter } from './dex/ethereum/adapter.js';
 import { createEthereumClient } from './dex/ethereum/client.js';
 import { PoolDiscovery } from './dex/solana/discovery.js';
+import { JupiterAdapter } from './dex/solana/jupiter.js';
 import { SolanaOnchainAdapter } from './dex/solana/onchain.js';
 import { createSolanaRpcClient } from './dex/solana/rpc.js';
+import { SolanaDexShared } from './dex/solana/shared.js';
 import { createRecordingSink } from './testing/fakeSink.js';
 
 /**
  * Opt-in smoke test against the real endpoints (ARCHITECTURE §11 row 19: adapter drift is caught
  * here, not in CI). Run with: LIVE_FEEDS=1 pnpm --filter @arb/feeds exec vitest run live
- * Optional: SOLANA_RPC_URL, ETH_RPC_URL. Skipped unless LIVE_FEEDS=1.
+ * Optional: SOLANA_RPC_URL, ETH_RPC_URL, JUPITER_API_KEY. Skipped unless LIVE_FEEDS=1.
  */
 const LIVE = process.env.LIVE_FEEDS === '1';
 const WAIT_MS = 15_000;
@@ -70,6 +72,37 @@ describe.skipIf(!LIVE)('live feeds smoke (LIVE_FEEDS=1)', () => {
       const mids = ['raydium', 'orca', 'meteora'].map((v) => sink.latest(v)?.mid ?? 0);
       expect(Math.max(...mids) / Math.min(...mids)).toBeLessThan(1.02);
       expect(sink.fees.length).toBeGreaterThan(0);
+    },
+  );
+
+  it(
+    'jupiter quotes the aggregator and all three DEX labels without a rejected request',
+    { timeout: 40_000 },
+    async () => {
+      // Keyless budget is 0.5 req/s and one cycle is 9 requests (labels + 2 aggregator + 6 per-DEX).
+      const shared = new SolanaDexShared();
+      const adapter = new JupiterAdapter({
+        notionalUsd: 1_000,
+        shared,
+        apiKey: process.env.JUPITER_API_KEY,
+      });
+      const sink = createRecordingSink();
+      await adapter.start(sink);
+      const ok = await waitFor(() => adapter.stats.overrides >= 3, 30_000);
+      const now = Date.now();
+      await adapter.stop();
+      expect(adapter.stats.failures).toBe(0);
+      expect(adapter.stats.labelMismatches).toBe(0);
+      expect(ok).toBe(true);
+      const quote = sink.latest('jupiter');
+      expect(quote?.buyPrice).toBeGreaterThan(quote?.sellPrice ?? Infinity);
+      const mids = (['raydium', 'orca', 'meteora'] as const).map((venue) => {
+        const o = shared.getOverride(venue, now, 60_000);
+        expect(o, `${venue} override`).not.toBeNull();
+        return o?.mid ?? 0;
+      });
+      for (const mid of mids) expect(mid / (quote?.mid ?? 1)).toBeGreaterThan(0.98);
+      for (const mid of mids) expect(mid / (quote?.mid ?? 1)).toBeLessThan(1.02);
     },
   );
 

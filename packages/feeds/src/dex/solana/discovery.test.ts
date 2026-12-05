@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { FeedParseError } from '../../errors.js';
 import { createFakeClock } from '../../testing/fakeClock.js';
 import { createFakeFetch, jsonResponse } from '../../testing/fakeFetch.js';
-import { PoolDiscovery } from './discovery.js';
+import { METEORA_POOLS_URL, MeteoraPoolSchema, PoolDiscovery } from './discovery.js';
+import recordedMeteoraPools from './__fixtures__/meteora-pools.recorded.json' with { type: 'json' };
 import {
   METEORA_POOL,
   ORCA_POOL,
@@ -11,6 +12,7 @@ import {
   RAYDIUM_VAULT_A,
   RAYDIUM_VAULT_B,
   discoveryRoutes,
+  meteoraPool,
 } from './discoveryFixtures.js';
 
 const RAYDIUM_PROGRAM = '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8';
@@ -55,6 +57,7 @@ describe('PoolDiscovery', () => {
     const fake = createFakeFetch(discoveryRoutes());
     const discovery = new PoolDiscovery({ fetch: fake.fetch, clock: createFakeClock() });
     const pool = await discovery.meteora();
+    // The deeper rows are skipped: blacklisted, not SOL/USDC, and the pre-datapi row shape.
     expect(pool).toEqual({
       venue: 'meteora',
       address: METEORA_POOL,
@@ -65,6 +68,87 @@ describe('PoolDiscovery', () => {
       feeBps: 20,
       tvlUsd: 15_000_000.75,
     });
+  });
+
+  it('asks Meteora for the SOL/USDC pools only: the unfiltered list is paginated', async () => {
+    const fake = createFakeFetch(discoveryRoutes());
+    await new PoolDiscovery({ fetch: fake.fetch, clock: createFakeClock() }).meteora();
+    const url = fake.calls[0]?.url;
+    expect(url?.toString()).toBe(METEORA_POOLS_URL);
+    expect(url?.host).toBe('dlmm.datapi.meteora.ag');
+    expect(url?.pathname).toBe('/pools');
+    expect(url?.searchParams.get('filter_by')).toBe(
+      `token_x=${SOL.address} && token_y=${USDC_SOLANA.address} && is_blacklisted=false`,
+    );
+    expect(url?.searchParams.get('sort_by')).toBe('tvl:desc');
+    expect(Number(url?.searchParams.get('page_size'))).toBeGreaterThanOrEqual(10);
+  });
+
+  it('reads a Meteora pool listed USDC-first as quote-in-X', async () => {
+    const fake = createFakeFetch({
+      ...discoveryRoutes(),
+      'dlmm.datapi.meteora.ag/pools': () =>
+        jsonResponse({
+          data: [meteoraPool(METEORA_POOL, USDC_SOLANA.address, SOL.address, 100, 0.15, 131_592.5)],
+        }),
+    });
+    const pool = await new PoolDiscovery({ fetch: fake.fetch, clock: createFakeClock() }).meteora();
+    expect(pool).toMatchObject({
+      mintX: USDC_SOLANA.address,
+      mintY: SOL.address,
+      baseIsX: false,
+      binStep: 100,
+      tvlUsd: 131_592.5,
+    });
+    expect(pool.feeBps).toBeCloseTo(15, 9);
+  });
+
+  it('parses a response recorded from the live Meteora API', async () => {
+    // Captured from dlmm.datapi.meteora.ag with METEORA_POOLS_URL (page_size 5, first three rows kept).
+    expect(recordedMeteoraPools.data).toHaveLength(3);
+    for (const row of recordedMeteoraPools.data) {
+      expect(MeteoraPoolSchema.safeParse(row).success).toBe(true);
+    }
+    const fake = createFakeFetch({
+      'dlmm.datapi.meteora.ag/pools': () => jsonResponse(recordedMeteoraPools),
+    });
+    const pool = await new PoolDiscovery({ fetch: fake.fetch, clock: createFakeClock() }).meteora();
+    expect(pool).toEqual({
+      venue: 'meteora',
+      address: 'BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y',
+      mintX: SOL.address,
+      mintY: USDC_SOLANA.address,
+      baseIsX: true,
+      binStep: 10,
+      feeBps: 10,
+      tvlUsd: 2424338.530215957,
+    });
+  });
+
+  it('fails loudly when Meteora returns only rows it cannot use', async () => {
+    const fake = createFakeFetch({
+      'dlmm.datapi.meteora.ag/pools': () =>
+        jsonResponse({
+          data: [
+            {
+              address: METEORA_POOL,
+              mint_x: SOL.address,
+              mint_y: USDC_SOLANA.address,
+              bin_step: 4,
+            },
+          ],
+        }),
+    });
+    const clock = createFakeClock();
+    const discovery = new PoolDiscovery({ fetch: fake.fetch, clock, random: () => 0 });
+    const outcome = discovery.meteora().then(
+      () => 'resolved',
+      (error: unknown) => error,
+    );
+    await clock.advanceAsync(20_000, 500);
+    const error = await outcome;
+    expect(error).toBeInstanceOf(FeedParseError);
+    expect((error as Error).message).toContain('no SOL/USDC DLMM pool');
   });
 
   it('caches for the TTL, refreshes afterwards and keeps a stale entry when the refresh fails', async () => {
