@@ -7,6 +7,7 @@ import {
   findOpportunities,
   impliedRebalanceCostBps,
   isFreshQuote,
+  quoteDefect,
 } from './arbitrage.js';
 import { MoneyError, UnknownVenueError } from './errors.js';
 import { createRng } from './rng.js';
@@ -119,6 +120,46 @@ describe('evaluatePair', () => {
     expect(() => evaluatePair(buy, { ...sell, mid: -1 }, { ...cfg, notionalUsd: 1 })).toThrow(
       MoneyError,
     );
+  });
+
+  it('rejects non-finite prices and fees instead of returning NaN / Infinity opportunities', () => {
+    // `x <= 0` is false for NaN, so these used to come back as opportunities with NaN / ±Infinity
+    // net, breakeven and fee lines (JSON turns those into null, which the wire schema then rejects).
+    const buy = quote('raydium', 100, { networkFeeUsd: 0.01 });
+    const sell = quote('orca', 101, { networkFeeUsd: 0.01 });
+    const cfg = { notionalUsd: 1_000, rebalanceCostBps: 2, executionClass: 'atomic' as const };
+    const bad = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+    const withFee = (q: VenueQuote, patch: Partial<VenueQuote['fee']>): VenueQuote => ({
+      ...q,
+      fee: { ...q.fee, ...patch },
+    });
+    for (const v of bad) {
+      const cases: [string, VenueQuote, VenueQuote][] = [
+        ['buy.buyPrice', { ...buy, buyPrice: v }, sell],
+        ['sell.sellPrice', buy, { ...sell, sellPrice: v }],
+        ['buy.mid', { ...buy, mid: v }, sell],
+        ['sell.mid', buy, { ...sell, mid: v }],
+        ['buy.fee.networkFeeUsd', withFee(buy, { networkFeeUsd: v }), sell],
+        ['sell.fee.networkFeeUsd', buy, withFee(sell, { networkFeeUsd: v })],
+        ['buy.fee.lpOrTakerBps', withFee(buy, { lpOrTakerBps: v }), sell],
+        ['sell.fee.lpOrTakerBps', buy, withFee(sell, { lpOrTakerBps: v })],
+      ];
+      for (const [what, b, s] of cases) {
+        expect(() => evaluatePair(b, s, { ...cfg, now: 0 }), `${what} = ${String(v)}`).toThrow(
+          MoneyError,
+        );
+      }
+    }
+    expect(() => evaluatePair(buy, sell, { ...cfg, now: Number.NaN })).toThrow(MoneyError);
+    expect(() => evaluatePair(buy, sell, { ...cfg, rebalanceCostBps: Number.NaN, now: 0 })).toThrow(
+      MoneyError,
+    );
+    expect(quoteDefect(buy)).toBeNull();
+    expect(quoteDefect({ ...buy, sellPrice: Number.NaN })).toContain('sellPrice');
+    expect(quoteDefect({ ...buy, mid: 0 })).toContain('mid');
+    const ok = evaluatePair(buy, sell, { ...cfg, now: 0 });
+    for (const v of [ok.netUsd, ok.netBps, ok.breakevenBps, ok.fees.totalUsd, ok.fees.impactUsd])
+      expect(Number.isFinite(v)).toBe(true);
   });
 });
 
@@ -242,6 +283,55 @@ describe('findOpportunities', () => {
     expect(() => findOpportunities(quotes, { ...CFG, venues: venuesForChain('ethereum') })).toThrow(
       UnknownVenueError,
     );
+  });
+
+  it('skips a quote that cannot be priced and still returns every other pair, sorted', () => {
+    // One bad quote used to either abort the whole scan (price ≤ 0 throws) or poison the sort
+    // (a NaN net makes the comparator inconsistent, and callers rely on the descending order).
+    const good = SOLANA_VENUE_IDS.map((venue, i) =>
+      quote(venue, 100 + i * 0.3, { ts: CFG.now, networkFeeUsd: 0.01 }),
+    );
+    expect(good).toHaveLength(7);
+    const baseline = findOpportunities(good, CFG);
+    expect(baseline).toHaveLength(42);
+    const defects: [string, Partial<VenueQuote>][] = [
+      ['sellPrice', { sellPrice: Number.NaN }],
+      ['sellPrice', { sellPrice: Number.POSITIVE_INFINITY }],
+      ['buyPrice', { buyPrice: 0 }],
+      ['mid', { mid: -1 }],
+      ['networkFeeUsd', { fee: { lpOrTakerBps: 25, networkFeeUsd: Number.NaN, impactBps: 0 } }],
+    ];
+    for (const [field, patch] of defects) {
+      for (const badIndex of [0, 3, 6]) {
+        const badVenue = good[badIndex]?.venue ?? '';
+        const quotes = good.map((q, i) => (i === badIndex ? { ...q, ...patch } : q));
+        const skipped: string[] = [];
+        const opps = findOpportunities(quotes, {
+          ...CFG,
+          onInvalidQuote: (q, reason) => skipped.push(`${q.venue}: ${reason}`),
+        });
+        expect(skipped).toHaveLength(1);
+        expect(skipped[0]).toContain(badVenue);
+        expect(skipped[0]).toContain(field);
+        expect(opps).toHaveLength(30);
+        expect(opps.some((o) => o.buyVenue === badVenue || o.sellVenue === badVenue)).toBe(false);
+        expect(opps.every((o) => Number.isFinite(o.netUsd) && Number.isFinite(o.netBps))).toBe(
+          true,
+        );
+        for (let i = 1; i < opps.length; i += 1)
+          expect(opps[i - 1]?.netUsd).toBeGreaterThanOrEqual(opps[i]?.netUsd ?? Number.NaN);
+        expect(opps).toEqual(
+          baseline.filter((o) => o.buyVenue !== badVenue && o.sellVenue !== badVenue),
+        );
+        // without a callback the quote is dropped just the same
+        expect(findOpportunities(quotes, CFG)).toEqual(opps);
+      }
+    }
+    // a stale bad quote is not reported: it was never going to be used
+    const staleBad = good.map((q, i) => (i === 0 ? { ...q, mid: Number.NaN, ts: 0 } : q));
+    const reported: string[] = [];
+    findOpportunities(staleBad, { ...CFG, onInvalidQuote: (q) => reported.push(q.venue) });
+    expect(reported).toEqual([]);
   });
 
   it('the fixture opportunity helper agrees with findOpportunities', () => {

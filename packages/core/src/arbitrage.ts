@@ -13,6 +13,8 @@ export interface ArbitrageConfig {
   now: number;
   /** Venue registry (defaults to VENUES); pass a copy with fee overrides when needed. */
   venues?: readonly Venue[];
+  /** Called for every fresh quote left out because it cannot be priced (see `quoteDefect`). */
+  onInvalidQuote?: (quote: VenueQuote, reason: string) => void;
 }
 
 /** Ethereum DEX quotes only change once per 12 s block, so they may legitimately be older. */
@@ -27,6 +29,28 @@ function resolveVenue(registry: readonly Venue[], chain: Chain, id: string): Ven
   const venue = registry.find((v) => v.chain === chain && v.id === id);
   if (venue === undefined) throw new UnknownVenueError(chain, id);
   return venue;
+}
+
+function isPositiveFinite(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
+}
+
+/**
+ * Why `quote` cannot be priced, or null when it can: prices must be finite and > 0, fee inputs finite.
+ * (`price <= 0` alone lets NaN through, and a NaN net makes the opportunity sort inconsistent.)
+ */
+export function quoteDefect(quote: VenueQuote): string | null {
+  if (!isPositiveFinite(quote.buyPrice)) return 'buyPrice must be a finite number > 0';
+  if (!isPositiveFinite(quote.sellPrice)) return 'sellPrice must be a finite number > 0';
+  if (!isPositiveFinite(quote.mid)) return 'mid must be a finite number > 0';
+  if (!Number.isFinite(quote.fee.networkFeeUsd)) return 'fee.networkFeeUsd must be finite';
+  if (!Number.isFinite(quote.fee.lpOrTakerBps)) return 'fee.lpOrTakerBps must be finite';
+  return null;
+}
+
+function assertPriceable(quote: VenueQuote, leg: 'buy' | 'sell'): void {
+  const defect = quoteDefect(quote);
+  if (defect !== null) throw new MoneyError(`${leg} quote (${quote.venue}): ${defect}`);
 }
 
 export interface PairEvaluation {
@@ -48,10 +72,11 @@ export function evaluatePair(buy: VenueQuote, sell: VenueQuote, cfg: PairEvaluat
   const n = cfg.notionalUsd;
   assertFinite(n, 'notionalUsd');
   if (n <= 0) throw new MoneyError('notionalUsd must be > 0');
+  assertFinite(cfg.rebalanceCostBps, 'rebalanceCostBps');
+  assertFinite(cfg.now, 'now');
   if (buy.chain !== sell.chain) throw new MoneyError('venues must be on the same chain');
-  if (buy.buyPrice <= 0 || sell.sellPrice <= 0 || buy.mid <= 0 || sell.mid <= 0) {
-    throw new MoneyError('quote prices must be > 0');
-  }
+  assertPriceable(buy, 'buy');
+  assertPriceable(sell, 'sell');
   const baseBought = n / buy.buyPrice;
   const grossOut = baseBought * sell.sellPrice;
   const grossBps = (sell.sellPrice / buy.buyPrice - 1) * 10_000;
@@ -111,14 +136,23 @@ export function isFreshQuote(quote: VenueQuote, now: number, maxQuoteAgeMs: numb
 
 /**
  * All ordered venue pairs on the same chain over fresh quotes, sorted by netUsd descending.
- * Deterministic: ties are broken by pair key.
+ * Deterministic: ties are broken by pair key. A fresh quote that cannot be priced (non-finite or
+ * non-positive price, non-finite fee) is left out and reported through `cfg.onInvalidQuote`, so one
+ * bad quote costs its own pairs rather than the whole scan. An unknown venue still throws: that is a
+ * registry mismatch, not bad market data.
  */
 export function findOpportunities(
   quotes: readonly VenueQuote[],
   cfg: ArbitrageConfig,
 ): Opportunity[] {
   const registry = cfg.venues ?? VENUES;
-  const fresh = quotes.filter((q) => isFreshQuote(q, cfg.now, cfg.maxQuoteAgeMs));
+  const fresh: VenueQuote[] = [];
+  for (const q of quotes) {
+    if (!isFreshQuote(q, cfg.now, cfg.maxQuoteAgeMs)) continue;
+    const defect = quoteDefect(q);
+    if (defect === null) fresh.push(q);
+    else cfg.onInvalidQuote?.(q, defect);
+  }
   const venueOf = new Map<VenueQuote, Venue>();
   for (const q of fresh) venueOf.set(q, resolveVenue(registry, q.chain, q.venue));
   const out: Opportunity[] = [];

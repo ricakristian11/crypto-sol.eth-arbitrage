@@ -15,6 +15,7 @@ export const bigintString = z
   .max(MAX_BIGINT_STRING_CHARS, 'integer string too long')
   .regex(/^-?\d+$/, 'expected a decimal integer string');
 const finite = z.number().refine((v) => Number.isFinite(v), { message: 'must be a finite number' });
+const positive = finite.refine((v) => v > 0, { message: 'must be > 0' });
 
 export const ChainSchema = z.enum(['solana', 'ethereum']);
 export const PairSchema = z.enum(['SOL/USDC', 'ETH/USDC']);
@@ -45,11 +46,11 @@ export const VenueQuoteWireSchema = z.object({
   venue: z.string().min(1),
   chain: ChainSchema,
   pair: PairSchema,
-  buyPrice: finite,
-  sellPrice: finite,
-  mid: finite,
-  bid: finite.optional(),
-  ask: finite.optional(),
+  buyPrice: positive,
+  sellPrice: positive,
+  mid: positive,
+  bid: positive.optional(),
+  ask: positive.optional(),
   fee: z.object({ lpOrTakerBps: finite, networkFeeUsd: finite, impactBps: finite }),
   source: QuoteSourceSchema,
   ts: finite,

@@ -175,7 +175,10 @@ added explicitly so the UI can show the full breakdown (`fees: { buyLpOrTakerUsd
 buyNetworkFeeUsd, sellNetworkFeeUsd, impactUsd, rebalanceUsd, totalUsd }`). DEX→DEX on one chain is _atomic_
 (one transaction / one bundle, `rebalanceUsd = 0`); any CEX leg makes it _inventory-based_ (both legs fire
 simultaneously from pre-funded balances, charged `rebalanceCostBps`, default 2). Both are modelled; the UI
-labels which. Quotes older than `DEFAULT_MAX_QUOTE_AGE_MS` (5 s Solana, 30 s Ethereum) are ignored.
+labels which. Quotes older than `DEFAULT_MAX_QUOTE_AGE_MS` (5 s Solana, 30 s Ethereum) are ignored. A fresh
+quote that cannot be priced (a non-finite or non-positive price, a non-finite fee) is left out of the scan and
+reported through `onInvalidQuote`, so it costs its own pairs only; `evaluatePair` throws `MoneyError` on such
+input, and `VenueQuoteWireSchema` (API payloads, replay files) requires positive prices.
 
 ### 3.5 Paper engine
 

@@ -90,7 +90,10 @@ describe('applyEnvelope', () => {
     const step = 1000;
     const rows = PRICE_HISTORY_MAX_ROWS + 50;
     for (let i = 0; i < rows; i += 1) {
-      slice = applyEnvelope(slice, env('quotes', [quote('raydium', i)], 'solana', T0 + i * step));
+      slice = applyEnvelope(
+        slice,
+        env('quotes', [quote('raydium', i + 1)], 'solana', T0 + i * step),
+      );
     }
     expect(slice.priceHistory.length).toBeLessThanOrEqual(PRICE_HISTORY_MAX_ROWS);
     const last = slice.priceHistory[slice.priceHistory.length - 1];
