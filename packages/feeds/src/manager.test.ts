@@ -1,4 +1,7 @@
 import {
+  DEFAULT_MAX_QUOTE_AGE_MS,
+  DEFAULT_REBALANCE_COST_BPS,
+  findOpportunities,
   venuesForChain,
   type Chain,
   type FeedStatus,
@@ -397,6 +400,72 @@ describe('FeedManager fallback (dev/beta only)', () => {
     expect(manager.snapshot().quotes.find((q) => q.venue === 'raydium')?.source).toBe('simulated');
     await manager.stop();
     expect(sim.stops).toBe(2);
+  });
+
+  it('anchors substituted simulated quotes to the live market: no phantom arbitrage', async () => {
+    // Binance is live at 185 (far from the simulator's 150 start), Kraken never delivers.
+    const clock = createFakeClock();
+    const binance = new FakeAdapter('binance', 'solana', ['binance']);
+    const kraken = new FakeAdapter('kraken', 'solana', ['kraken']);
+    const manager = new FeedManager('solana', {
+      env: 'beta',
+      mode: 'live',
+      fallback: 'simulated',
+      adapters: () => [binance, kraken],
+      simSeed: 42,
+      clock,
+      random: () => 0,
+    });
+    await manager.start();
+    let substituted = 0;
+    for (let t = 0; t < 90; t += 1) {
+      binance.quote('binance', clock.now(), 185);
+      const snap = manager.snapshot();
+      const sim = snap.quotes.find((q) => q.venue === 'kraken');
+      if (sim !== undefined) {
+        substituted += 1;
+        expect(sim.source).toBe('simulated');
+        expect(snap.dataSource).toBe('mixed');
+        // The venue keeps its simulated basis, but around the live price, not around 150.
+        expect(Math.abs(sim.mid / 185 - 1) * 1e4).toBeLessThan(15);
+        expect(sim.buyPrice).toBeGreaterThan(sim.sellPrice);
+        expect(Math.abs((sim.buyPrice + sim.sellPrice) / 2 / sim.mid - 1) * 1e4).toBeLessThan(5);
+        const opportunities = findOpportunities(snap.quotes, {
+          notionalUsd: 1_000,
+          rebalanceCostBps: DEFAULT_REBALANCE_COST_BPS,
+          maxQuoteAgeMs: DEFAULT_MAX_QUOTE_AGE_MS.solana,
+          now: snap.ts,
+        });
+        expect(opportunities).toHaveLength(2);
+        for (const opp of opportunities) expect(Math.abs(opp.midSpreadBps)).toBeLessThan(15);
+      }
+      await clock.advanceAsync(1_000, 1_000);
+    }
+    expect(substituted).toBeGreaterThan(60);
+    await manager.stop();
+  });
+
+  it('substitutes unscaled when no venue of the chain is live', async () => {
+    const clock = createFakeClock();
+    const binance = new FakeAdapter('binance', 'solana', ['binance']);
+    const kraken = new FakeAdapter('kraken', 'solana', ['kraken']);
+    const manager = new FeedManager('solana', {
+      env: 'beta',
+      mode: 'live',
+      fallback: 'simulated',
+      adapters: () => [binance, kraken],
+      simSeed: 42,
+      clock,
+      random: () => 0,
+    });
+    await manager.start();
+    await clock.advanceAsync(15_000, 1_000);
+    const snap = manager.snapshot();
+    expect(snap.dataSource).toBe('simulated');
+    expect(snap.quotes.map((q) => q.venue)).toEqual(['binance', 'kraken']);
+    // Nothing to anchor to: the simulator's own prices (150 start) are used as they are.
+    for (const quote of snap.quotes) expect(Math.abs(quote.mid / 150 - 1)).toBeLessThan(0.02);
+    await manager.stop();
   });
 
   it('never substitutes in prod: a down feed is reported as down', async () => {

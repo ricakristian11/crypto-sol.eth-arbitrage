@@ -78,6 +78,11 @@ Not exposed as variables (fixed in `FeedsConfigSchema`, `packages/feeds/src/regi
 5 000, CEX depth `{ topOfBookUsd: 50 000, slippageBpsPer10k: 3 }`, per-exchange taker-fee overrides,
 `usdtBasisBps` 0, Solana `pollMs` 1 000 / `feeRefreshMs` 10 000 / `discoveryRefreshMs` 300 000.
 
+A substituted quote (`FEEDS_FALLBACK=simulated`) is anchored to the live market: while any venue of the chain
+still has a live quote, its prices are rescaled by median live mid / median simulated mid, so a mixed
+live/simulated snapshot shows the venue's simulated basis but no phantom spread. With no live venue the
+simulator's own prices are used.
+
 ### Strategy / paper trading
 
 | name                              | default                                 | notes                                                                                                                                                           |
