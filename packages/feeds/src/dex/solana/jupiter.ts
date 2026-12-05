@@ -55,6 +55,11 @@ export const DEFAULT_JUPITER_MID_MAX_AGE_MS = 30_000;
 /** Health is judged on the adapter's own cycle: `stale` after this many missed cycles, then `down`. */
 export const JUPITER_STALE_CYCLES = 2;
 export const JUPITER_DOWN_CYCLES = 4;
+/**
+ * A per-DEX override is refreshed once per request cycle and stays usable for this many cycles, so
+ * it never expires just before its refresh and one failed refresh does not drop it.
+ */
+export const JUPITER_OVERRIDE_MAX_AGE_CYCLES = 2;
 export const DEFAULT_JUPITER_TIMEOUT_MS = 8_000;
 
 /** Program of each on-chain venue; `GET /swap/v1/program-id-to-label` maps it to its `dexes=` label. */
@@ -175,6 +180,20 @@ export function legsToAmounts(buy: Leg, sell: Leg): DexAmounts {
   };
 }
 
+/**
+ * Length of one request cycle: 2 aggregator requests + 2 per DEX venue, paced by the request
+ * budget (0.5 req/s keyless, 1 req/s with a key) and never shorter than the poll period. With the
+ * three DEX venues that is 16 s keyless and 8 s with a key, whatever `pollMs` (4 s) says.
+ */
+export function jupiterCycleMs(
+  dexVenueCount: number,
+  keyed: boolean,
+  pollMs: number = DEFAULT_JUPITER_POLL_MS,
+): number {
+  const rate = keyed ? JUPITER_KEYED_RATE_PER_SEC : JUPITER_KEYLESS_RATE_PER_SEC;
+  return Math.max(pollMs, ((2 + 2 * dexVenueCount) / rate) * 1_000);
+}
+
 export class JupiterAdapter implements FeedAdapter {
   readonly id = JUPITER_ADAPTER_ID;
   readonly chain = 'solana' as const;
@@ -187,7 +206,8 @@ export class JupiterAdapter implements FeedAdapter {
   private readonly limiter: RateLimiter;
   private readonly baseUrl: string;
   private readonly pollMs: number;
-  private readonly cycleMs: number;
+  /** Effective refresh period of the aggregator quote and of each per-DEX override. */
+  readonly cycleMs: number;
   private readonly slippageBps: number;
   private readonly headers: Record<string, string>;
   private sink: FeedSink | null = null;
@@ -212,10 +232,9 @@ export class JupiterAdapter implements FeedAdapter {
       options.apiKey === undefined ? JUPITER_KEYLESS_RATE_PER_SEC : JUPITER_KEYED_RATE_PER_SEC;
     this.limiter = options.limiter ?? new RateLimiter(rate, 1, this.clock);
     this.pollMs = options.pollMs ?? DEFAULT_JUPITER_POLL_MS;
-    // One cycle = 2 aggregator requests + 2 per DEX venue, paced by the request budget: keyless
-    // that is 8 requests at 0.5 req/s = 16 s, far above the manager's 5 s default, so without its
-    // own thresholds a healthy keyless poller would be reported `stale` most of the time.
-    this.cycleMs = Math.max(this.pollMs, ((2 + 2 * this.dexVenues.length) / rate) * 1_000);
+    // Keyless a cycle is 8 requests at 0.5 req/s = 16 s, far above the manager's 5 s default, so
+    // without its own thresholds a healthy keyless poller would be reported `stale` most of the time.
+    this.cycleMs = jupiterCycleMs(this.dexVenues.length, options.apiKey !== undefined, this.pollMs);
     this.slippageBps = options.slippageBps ?? DEFAULT_JUPITER_SLIPPAGE_BPS;
     this.headers = options.apiKey === undefined ? {} : { 'x-api-key': options.apiKey };
   }
@@ -229,6 +248,14 @@ export class JupiterAdapter implements FeedAdapter {
       staleAfterMs: JUPITER_STALE_CYCLES * this.cycleMs,
       downAfterMs: JUPITER_DOWN_CYCLES * this.cycleMs,
     };
+  }
+
+  /**
+   * How long the on-chain adapter may keep using a per-DEX override published by this poller
+   * (`SolanaOnchainAdapter` `overrideMaxAgeMs`; the registry passes it on).
+   */
+  get overrideMaxAgeMs(): number {
+    return JUPITER_OVERRIDE_MAX_AGE_CYCLES * this.cycleMs;
   }
 
   start(sink: FeedSink): Promise<void> {

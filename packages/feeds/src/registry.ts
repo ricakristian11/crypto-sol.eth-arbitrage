@@ -226,6 +226,19 @@ function solanaAdapters(config: FeedsConfig, deps: RegistryDeps): FeedAdapter[] 
   if (onchain.length === 0 && !jupiter) return [];
   const shared = new SolanaDexShared();
   const out: FeedAdapter[] = [];
+  const jupiterAdapter = jupiter
+    ? new JupiterAdapter({
+        notionalUsd: config.notionalUsd,
+        shared,
+        apiKey: config.solana.jupiterApiKey,
+        venues: onchain,
+        pollMs: config.solana.jupiterPollMs,
+        fetch: deps.fetch,
+        logger: deps.logger,
+        clock: deps.clock,
+        random: deps.random,
+      })
+    : null;
   if (onchain.length > 0) {
     const rpc =
       deps.solanaRpc ??
@@ -244,6 +257,9 @@ function solanaAdapters(config: FeedsConfig, deps: RegistryDeps): FeedAdapter[] 
         venues: onchain,
         pollMs: config.solana.pollMs,
         feeRefreshMs: config.solana.feeRefreshMs,
+        // An override lives as long as the poller's real request cycle says (16 s keyless), not
+        // the fixed 15 s default that would drop it one second before every keyless refresh.
+        overrideMaxAgeMs: jupiterAdapter?.overrideMaxAgeMs,
         jitoTipLamports: BigInt(config.solana.jitoTipLamports),
         shared,
         logger: deps.logger,
@@ -252,21 +268,7 @@ function solanaAdapters(config: FeedsConfig, deps: RegistryDeps): FeedAdapter[] 
       }),
     );
   }
-  if (jupiter) {
-    out.push(
-      new JupiterAdapter({
-        notionalUsd: config.notionalUsd,
-        shared,
-        apiKey: config.solana.jupiterApiKey,
-        venues: onchain,
-        pollMs: config.solana.jupiterPollMs,
-        fetch: deps.fetch,
-        logger: deps.logger,
-        clock: deps.clock,
-        random: deps.random,
-      }),
-    );
-  }
+  if (jupiterAdapter !== null) out.push(jupiterAdapter);
   return out;
 }
 
