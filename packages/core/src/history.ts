@@ -1,4 +1,9 @@
-import { evaluatePair, impliedRebalanceCostBps } from './arbitrage.js';
+import {
+  DEFAULT_MAX_QUOTE_AGE_MS,
+  evaluatePair,
+  impliedRebalanceCostBps,
+  isFreshQuote,
+} from './arbitrage.js';
 import { HistoryError } from './errors.js';
 import type { Chain, MarketSnapshot, Opportunity, VenueQuote } from './types.js';
 
@@ -133,14 +138,20 @@ export interface RealizedOutcome {
 
 /**
  * Re-prices an opportunity with the quotes at `opp.ts + latencyMs` (nearest at-or-before).
- * Returns null while the history has not yet reached that time, or when a leg has no quote then.
+ * Returns null while the history has not yet reached that time, or when a leg has no usable quote
+ * then: none at all, or only one older than `maxQuoteAgeMs` at the re-pricing time (default: the
+ * chain's `DEFAULT_MAX_QUOTE_AGE_MS`, the same limit `findOpportunities` trades on). A snapshot keeps a
+ * venue's last quote while its feed is stalled; without the bound an opportunity created by that
+ * stall would be re-priced against the very quote that created it and booked at the phantom price.
  */
 export function realizeOutcome(
   history: History,
   opp: Opportunity,
   latencyMs: number,
+  maxQuoteAgeMs: number = DEFAULT_MAX_QUOTE_AGE_MS[history.chain],
 ): RealizedOutcome | null {
   if (latencyMs < 0) throw new HistoryError('latencyMs must be ≥ 0');
+  if (!(maxQuoteAgeMs >= 0)) throw new HistoryError('maxQuoteAgeMs must be ≥ 0');
   const target = opp.ts + latencyMs;
   const last = history.lastTs();
   if (last === null || last < target) return null;
@@ -149,6 +160,8 @@ export function realizeOutcome(
   const buy = snapshot.quotes.find((q) => q.venue === opp.buyVenue);
   const sell = snapshot.quotes.find((q) => q.venue === opp.sellVenue);
   if (buy === undefined || sell === undefined) return null;
+  if (!isFreshQuote(buy, target, maxQuoteAgeMs) || !isFreshQuote(sell, target, maxQuoteAgeMs))
+    return null;
   const repriced = evaluatePair(buy, sell, {
     notionalUsd: opp.notionalUsd,
     rebalanceCostBps: impliedRebalanceCostBps(opp),
@@ -168,8 +181,10 @@ export function realizeOutcome(
 
 /**
  * Time at which an execution sent at `opp.ts` with `latencyMs` is re-priced: no earlier than
- * `opp.ts + latencyMs`, and never against a market state that was not observed after the send
- * (the first sample after `opp.ts`). Null until such a sample exists.
+ * `opp.ts + latencyMs`, and never against a snapshot that was not observed after the send (the first
+ * sample after `opp.ts`). Null until such a sample exists. A leg's quote inside that snapshot may
+ * still predate the send (a pool that did not move this block, a briefly stalled feed); how old it
+ * may be is bounded by `realizeOutcome`'s `maxQuoteAgeMs`.
  */
 export function executionRepriceTs(
   history: History,
@@ -181,13 +196,18 @@ export function executionRepriceTs(
   return Math.max(opp.ts + latencyMs, next);
 }
 
-/** `realizeOutcome` at `executionRepriceTs`; what the paper engine and the training loop both use. */
+/**
+ * `realizeOutcome` at `executionRepriceTs`; what the paper engine and the training loop both use.
+ * Null means "not observable yet" until the history reaches `executionRepriceTs`, and "no usable
+ * quote for a leg" from then on (the engine books the execution as failed, training skips the sample).
+ */
 export function realizeExecution(
   history: History,
   opp: Opportunity,
   latencyMs: number,
+  maxQuoteAgeMs: number = DEFAULT_MAX_QUOTE_AGE_MS[history.chain],
 ): RealizedOutcome | null {
   const ts = executionRepriceTs(history, opp, latencyMs);
   if (ts === null) return null;
-  return realizeOutcome(history, opp, ts - opp.ts);
+  return realizeOutcome(history, opp, ts - opp.ts, maxQuoteAgeMs);
 }

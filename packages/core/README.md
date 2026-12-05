@@ -46,7 +46,9 @@ legs execute from one wallet, so the quote leaves the buy venue's balance and re
 is parked on the sell venue). Any CEX leg makes the trade **inventory**: both legs fill at the re-priced levels,
 win or lose, base moves from the sell venue to the buy venue and quote the other way, with a `rebalanceCostBps`
 (default 2) charge; if the re-priced leg needs more base than the sell venue holds, the execution fails (fees
-only). An independent fill failure (competition) costs the network fees only and its probability grows with the
+only). A leg whose quote at the re-pricing time is older than the chain's max quote age (a stalled feed) has no
+usable quote: the execution fails (fees only) and no training sample is recorded. An independent fill failure
+(competition) costs the network fees only and its probability grows with the
 expected net: `min(max, base + slope × expectedNetBps)`. One execution per venue pair is in flight at a time, and
 funds committed to pending executions are reserved per venue, so balances can never go negative. The equity mark
 is owned by `observeMid()` (the chain reference mid); settlement never re-marks at the traded pair's own mids.
