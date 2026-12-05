@@ -387,7 +387,9 @@ export class FeedManager {
     }
     if (fallback) {
       state.simulated = quote;
-      if (state.health !== 'down') return;
+      // The raw health decides: `state.health` reads `live` once the venue is substituted, and
+      // testing it would swallow every simulated update after the first.
+      if (this.healthFor(state, this.clock.now()) !== 'down') return;
     } else {
       if (this.env === 'prod' && quote.source === 'simulated' && this.mode !== 'simulated') {
         this.logger.error(
@@ -553,13 +555,18 @@ export class FeedManager {
 
   private substitutionAllowed(state: VenueState): boolean {
     const now = this.clock.now();
-    return (
-      this.fallback === 'simulated' &&
-      this.fallbackRunning &&
-      state.simulated !== null &&
-      now - state.simulated.ts <= this.staleAfterMs &&
-      this.pastGrace(state, now)
-    );
+    if (
+      this.fallback !== 'simulated' ||
+      !this.fallbackRunning ||
+      this.fallbackAdapter === null ||
+      state.simulated === null
+    ) {
+      return false;
+    }
+    // Freshness on the fallback adapter's own cadence: a simulated block-cadence venue re-emits
+    // its quote with the block timestamp for a whole block and is not stale after 5 s.
+    const { staleAfterMs } = this.thresholdsFor(this.fallbackAdapter, state.venue);
+    return now - state.simulated.ts <= staleAfterMs && this.pastGrace(state, now);
   }
 
   /**
