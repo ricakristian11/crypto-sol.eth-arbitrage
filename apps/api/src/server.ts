@@ -1,10 +1,12 @@
 /**
  * Fastify server factory (ARCHITECTURE §6, SECURITY §3.4/§3.10). `buildServer` returns an instance
  * that is not listening, so tests use `app.inject()`; `onReady` starts the orchestrator and
- * `onClose` stops it, so `app.close()` is a full shutdown.
+ * `app.close()` is a full shutdown: the `preClose` hooks close the WebSocket hub and stop the
+ * orchestrator (recorder and pattern registry flushed) before the HTTP server drains, and the drain
+ * itself is cut after `HTTP_DRAIN_GRACE_MS`.
  */
 import fastifyCors from '@fastify/cors';
-import { systemClock, type Clock, type RandomFn } from '@arb/feeds';
+import { systemClock, type Clock, type RandomFn, type TimerHandle } from '@arb/feeds';
 import fastify, {
   LogController,
   type FastifyBaseLogger,
@@ -48,6 +50,13 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 export const HSTS_HEADER = 'max-age=31536000; includeSubDomains';
+
+/**
+ * How long in-flight HTTP requests get to finish once the server is closing. The REST handlers are
+ * synchronous; only a mining call (a provider request of up to minutes) can outlive this, and its
+ * connection is then closed so `app.close()` cannot hang on it.
+ */
+export const HTTP_DRAIN_GRACE_MS = 3_000;
 
 const ROUTE_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'] as const;
 
@@ -230,9 +239,29 @@ export async function buildServer(config: AppConfig, deps: ServerDeps): Promise<
   app.addHook('onReady', async () => {
     await orchestrator.start();
   });
-  // The hub closes its sockets in `preClose` (registered by registerHub) so the HTTP server can
-  // finish closing; the runtimes stop afterwards.
+  // Shutdown order. `preClose` runs before the HTTP server starts closing, and that close waits for
+  // every connection: an in-flight mining request or a WebSocket peer that ignores its close frame
+  // would otherwise decide whether the state is ever stopped. So, after the hub has closed its
+  // sockets (registerHub's preClose), the orchestrator stops here, and whatever still holds an
+  // HTTP connection after the grace is cut off. `onClose` only cleans up (a server that never
+  // listened has nothing to drain, and stop() is idempotent).
+  let drainTimer: TimerHandle | null = null;
+  app.addHook('preClose', async () => {
+    drainTimer = clock.setTimeout(() => {
+      drainTimer = null;
+      logger.warn(
+        { graceMs: HTTP_DRAIN_GRACE_MS },
+        'http drain grace elapsed; closing connections',
+      );
+      app.server.closeAllConnections();
+    }, HTTP_DRAIN_GRACE_MS);
+    await orchestrator.stop();
+  });
   app.addHook('onClose', async () => {
+    if (drainTimer !== null) {
+      clock.clearTimeout(drainTimer);
+      drainTimer = null;
+    }
     await orchestrator.stop();
   });
   return app;

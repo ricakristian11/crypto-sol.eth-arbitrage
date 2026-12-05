@@ -479,6 +479,11 @@ As implemented (`apps/api`, verified against `@arb/core/wire`):
   shutdown. Ping every 30 s, two missed pongs or > 1 MiB of unsent data → `terminate()`. A socket the server
   closes for cause or refuses at a cap is ignored from then on, still counts against both caps while it is
   open, and is terminated 1 s after its close frame if the peer has not finished the handshake.
+- Shutdown (`SIGTERM`/`SIGINT` → `app.close()`): the hub closes every socket (1001, terminated after 1 s), then the
+  orchestrator stops (timers and feeds off, queued history appends and the last `patterns.json` save awaited), and
+  only then does the HTTP server drain; connections still busy after 3 s (a mining call waiting on the provider)
+  are closed, and a provider answer that arrives after the stop is dropped (`503 shutting_down`). If the close has
+  still not finished after 10 s the process stops the state again (bounded to 2 s) and exits 1.
 
 ## 7. Dashboard (apps/web)
 
