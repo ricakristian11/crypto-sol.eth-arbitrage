@@ -24,6 +24,11 @@ All outbound calls go through `withRetry` (full-jitter backoff), a `RateLimiter`
 `maxPayload`, handshake timeout, heartbeat watchdog that `terminate()`s, backoff reset after 30 s,
 resubscribe hook, outbound throttle, max connection age). Every timer uses the injected `Clock`.
 
+Solana pool discovery (`dex/solana/discovery.ts`) is stale-while-revalidate with a negative cache: an
+expired entry is served immediately and refreshed in the background, a failed load backs off (30 s,
+doubling to the TTL), and `solana-onchain` resolves its three venues independently and keeps reading
+the pools it already knows, so a slow or failing REST host cannot stall the 1 s on-chain tick.
+
 ## Fixtures and tests
 
 `cex/__fixtures__/*.json` hold frames in the documented shape of each exchange (field names as in

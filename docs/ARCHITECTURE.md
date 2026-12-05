@@ -111,7 +111,11 @@ that reads all the accounts above with **one** `getMultipleAccounts` per tick (`
 and the per-venue overrides with it through `SolanaDexShared` (`shared.ts`). Account layouts are decoded with
 fixed offsets verified against the official SDK sources (`raydium-io/raydium-sdk-V2`, `orca-so/whirlpools`,
 `MeteoraAg/dlmm-sdk`) and covered by tests on synthetic account bytes written at those offsets
-(`dex/solana/encoders.ts`). Pool REST prices are only mids for discovery (cached 5 min); effective buy/sell
+(`dex/solana/encoders.ts`). Pool REST prices are only mids for discovery (cached 5 min). Discovery never
+delays a price read once a pool is known: the three venues are looked up independently, an expired entry is
+served at once and refreshed in the background, a failed load is not repeated before a backoff (30 s, doubling
+to the cache TTL), a decode error re-downloads the pool at most once a minute, and only the first tick after
+start waits for discovery (≤ 2 s). Effective buy/sell
 prices are derived with the venue's LP fee and a constant-product impact estimate from TVL, and Jupiter quotes
 override the estimate when fresh. `lite-api.jup.ag` and `quote-api.jup.ag/v6` are deprecated and must not be
 used. The public RPC (`api.mainnet-beta.solana.com`, also listed as `api.mainnet.solana.com`) allows 100
