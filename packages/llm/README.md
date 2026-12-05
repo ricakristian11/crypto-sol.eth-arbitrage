@@ -10,7 +10,7 @@ is the only env-aware helper here). Paper trading only: no keys, no signing, no 
 | id                  | tier   | price              | server fallback | notes                                           |
 | ------------------- | ------ | ------------------ | --------------- | ----------------------------------------------- |
 | `claude-opus-5-5`   | opus   | 4 / 20 / 0.20      | yes             | default; effort set explicitly (default medium) |
-| `claude-sonnet-5-5` | sonnet | 2 / 10 / 0.20      | yes             | faster, cheaper                                 |
+| `claude-sonnet-5-5` | sonnet | 2 / 10 / 0.10      | yes             | faster, cheaper                                 |
 | `claude-haiku-5-5`  | haiku  | 0.10 / 0.50 / 0.01 | **no**          | cheapest; a refusal stays refused               |
 | `claude-fable-5-1`  | fable  | 10 / 50 / 0.25     | yes             | opt-in; 30-day data retention required          |
 | `claude-opus-5`     | opus   | 5 / 25 / 0.50      | yes             | previous generation                             |
