@@ -64,7 +64,7 @@ Outside CI (`reuseExistingServer`) an already-running `pnpm dev` is reused; in C
 fresh and `retries: 1` is on. Specs run in **one worker, serially**: the API's active chain, paper
 settings and selected model are process-global, so every spec opens the Solana view through
 `e2e/helpers.ts#openDashboard` and restores what it changed in `afterEach`. No spec waits for a paper
-trade (the first gated trade needs ≈ 9 simulated minutes); the paper spec turns auto-trade off, resets,
+trade (the first gated trade can take ten simulated minutes or more); the paper spec turns auto-trade off, resets,
 and asserts the empty state instead.
 
 Chromium is the Playwright-pinned revision found through `PLAYWRIGHT_BROWSERS_PATH`
