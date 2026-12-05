@@ -4,9 +4,16 @@ import { PaperError } from '../errors.js';
 import { History } from '../history.js';
 import { usdToUnits } from '../money.js';
 import { createRng } from '../rng.js';
-import type { GateDecision, Opportunity, PairStats, PaperTrade, VenueQuote } from '../types.js';
+import type {
+  GateDecision,
+  Opportunity,
+  PairStats,
+  PaperState,
+  PaperTrade,
+  VenueQuote,
+} from '../types.js';
 import { parsePaperConfig, type PaperConfigInput } from './config.js';
-import { PaperEngine } from './engine.js';
+import { PaperEngine, type ConsiderResult } from './engine.js';
 
 const T0 = 1_000_000;
 const PASS: GateDecision = {
@@ -144,7 +151,7 @@ describe('PaperEngine balances and accounting', () => {
     expect(e.metrics().maxDrawdownUsd).toBeCloseTo(0.02, 12);
   });
 
-  it('inventory fills at the re-priced levels, win or lose, moving base against quote', () => {
+  it('inventory fills at the re-priced levels, win or lose, and is rebalanced: only the net lands on the sell venue', () => {
     const { e, h, inv } = setup();
     expect(inv.executionClass).toBe('inventory');
     expect(e.consider(inv, PASS, T0)).toBe('scheduled');
@@ -156,16 +163,120 @@ describe('PaperEngine balances and accounting', () => {
     expect(trade!.realizedNetUsd).toBeLessThan(0);
     const base = usdToUnits(1_000, 9, 100);
     expect(trade!.baseAmount).toBe(base);
+    // The 2 bps rebalance charge pays for moving the bought base to the sell venue and the notional
+    // back, so both venues keep their pre-trade split and the sell venue books the realised net.
     const b = e.state().balances;
-    expect(b.raydium).toEqual({ base: 50n * SOL + base, quote: 4_000n * USDC });
-    expect(b.binance!.base).toBe(50n * SOL - base);
-    expect(b.binance!.quote).toBe(5_000n * USDC + 994_790_000n); // 1 000 − 5.21 USDC
+    expect(b.raydium).toEqual({ base: 50n * SOL, quote: 5_000n * USDC });
+    expect(b.binance).toEqual({ base: 50n * SOL, quote: 5_000n * USDC - 5_210_000n }); // −5.21 USDC
     // total quote change equals the realised net (fees deducted exactly once)
     const totalQuote = Object.values(b).reduce((a, v) => a + v.quote, 0n);
     expect(totalQuote - 7n * 5_000n * USDC).toBe(-5_210_000n);
     const totalBase = Object.values(b).reduce((a, v) => a + v.base, 0n);
     expect(totalBase).toBe(7n * 50n * SOL);
     expect(e.metrics().byPair['raydium->binance']).toMatchObject({ n: 1, hitRate: 0 });
+  });
+
+  it('a one-directional inventory flow never drains a venue: no rejected:balance, base and equity conserved', () => {
+    // 200 consecutive binance → raydium fills at $1 000. Without the rebalance the buy venue ran out
+    // of quote after 5 fills (5 000 USDC seed) and the sell venue out of base after 50 (50 SOL).
+    const e = engine();
+    const h = new History('solana', 1_000);
+    e.observeMid(100, T0);
+    const start = e.state();
+    const sum = (
+      balances: PaperState['balances'],
+      field: 'base' | 'quote',
+      skip: string[] = [],
+    ): bigint =>
+      Object.entries(balances).reduce((a, [v, b]) => (skip.includes(v) ? a : a + b[field]), 0n);
+    const at = (t: number): [VenueQuote, VenueQuote] => [
+      quote('binance', 100, { feeBps: 0, ts: t }),
+      quote('raydium', 101, { feeBps: 0, networkFeeUsd: 0.01, ts: t }),
+    ];
+    const results: ConsiderResult[] = [];
+    let netUnits = 0n;
+    for (let i = 0; i < 200; i += 1) {
+      const ts = T0 + i * 2_000;
+      const [buy, sell] = at(ts);
+      h.push({ chain: 'solana', ts, quotes: [buy, sell] });
+      const opp = opportunity(buy, sell);
+      expect(opp.executionClass).toBe('inventory');
+      results.push(e.consider(opp, PASS, ts));
+      h.push({ chain: 'solana', ts: ts + 1_000, quotes: at(ts + 1_000) });
+      for (const t of e.settle(ts + 1_000, h)) {
+        expect(t.status).toBe('filled');
+        expect(t.realizedNetUsd).toBeCloseTo(10 - 0.01 - 0.2, 9); // 1 % − network fee − 2 bps rebalance
+        netUnits += 9_790_000n;
+      }
+    }
+    expect(results.filter((r) => r === 'rejected:balance')).toEqual([]);
+    expect(results.every((r) => r === 'scheduled')).toBe(true);
+    const end = e.state();
+    expect(end.metrics.trades).toBe(200);
+    expect(netUnits).toBe(200n * 9_790_000n);
+    // the buy venue is back at its seed after every trade, the sell venue holds seed + realised net
+    expect(end.balances.binance).toEqual(start.balances.binance);
+    expect(end.balances.raydium).toEqual({ base: 50n * SOL, quote: 5_000n * USDC + netUnits });
+    // conservation: no base is created or lost, total quote moves by the realised net only
+    expect(sum(end.balances, 'base')).toBe(sum(start.balances, 'base'));
+    expect(sum(end.balances, 'quote') - sum(start.balances, 'quote')).toBe(netUnits);
+    expect(sum(end.balances, 'quote', ['raydium'])).toBe(sum(start.balances, 'quote', ['raydium']));
+    // equity at the unchanged mark = starting equity + realised PnL (nothing leaks into inventory PnL)
+    expect(end.equityUsd).toBeCloseTo(start.equityUsd + 200 * 9.79, 6);
+    expect(end.realizedPnlUsd).toBeCloseTo(200 * 9.79, 6);
+    expect(end.inventoryPnlUsd).toBeCloseTo(0, 6);
+  });
+
+  it('a rebalanced inventory loss the sell venue cannot cover comes out of the returned notional', () => {
+    // 2 USDC of quote per venue and a $2 notional. kraken sells base for an inventory trade whose
+    // sell price collapses during the latency (loss ≈ $1.98): the first loss fits into kraken's own
+    // quote, the second does not, so the buy venue gets its notional back minus the shortfall. Both
+    // losses are booked in full and no ledger goes negative.
+    const e = new PaperEngine(
+      parsePaperConfig({
+        seedQuoteUsd: 2,
+        seedBaseUsd: 5_000,
+        chains: { solana: { latencyMs: 1_000, fillFailureProb: 0 } },
+      }),
+      createRng(1),
+      'solana',
+    );
+    const h = new History('solana', 10);
+    e.observeMid(100, T0);
+    const play = (ts: number): PaperTrade | undefined => {
+      const buy = quote('raydium', 100, { feeBps: 0, networkFeeUsd: 0, ts });
+      const sell = quote('kraken', 101, { feeBps: 0, ts });
+      h.push({ chain: 'solana', ts, quotes: [buy, sell] });
+      expect(e.consider(opportunity(buy, sell, { notionalUsd: 2 }), PASS, ts)).toBe('scheduled');
+      h.push({
+        chain: 'solana',
+        ts: ts + 1_000,
+        quotes: [
+          quote('raydium', 100, { feeBps: 0, networkFeeUsd: 0, ts: ts + 1_000 }),
+          quote('kraken', 1, { feeBps: 0, ts: ts + 1_000 }),
+        ],
+      });
+      return e.settle(ts + 1_000, h)[0];
+    };
+    const first = play(T0);
+    expect(first?.status).toBe('filled');
+    expect(first?.realizedNetUsd).toBeCloseTo(-1.9804, 9); // 0.02 SOL sold at 1 − $2 − 2 bps rebalance
+    let b = e.state().balances;
+    expect(b.kraken?.quote).toBe(19_600n); // 2 − 1.9804 USDC: kraken covers it
+    expect(b.raydium?.quote).toBe(2n * USDC);
+
+    const second = play(T0 + 2_000);
+    expect(second?.status).toBe('filled');
+    b = e.state().balances;
+    expect(b.kraken?.quote).toBe(0n);
+    expect(b.raydium?.quote).toBe(2n * USDC - (1_980_400n - 19_600n));
+    for (const v of Object.values(b)) {
+      expect(v.quote >= 0n).toBe(true);
+      expect(v.base >= 0n).toBe(true);
+    }
+    const totalQuote = Object.values(b).reduce((a, v) => a + v.quote, 0n);
+    expect(totalQuote).toBe(7n * 2n * USDC - 2n * 1_980_400n);
+    expect(e.state().realizedPnlUsd).toBeCloseTo(-2 * 1.9804, 9);
   });
 
   it('fill failure pays the network fees only and the probability grows with the expected net', () => {
@@ -366,7 +477,10 @@ describe('PaperEngine scheduling', () => {
     expect(ok.consider(inv, PASS, T0)).toBe('scheduled');
     const [filled] = ok.settle(T0 + 1_000, h);
     expect(filled!.status).toBe('filled');
-    expect(ok.state().balances.binance!.base).toBe(200_000_000n - 105_263_157n);
+    expect(filled!.baseAmount).toBe(105_263_157n);
+    // ... and the rebalance returns that base to the sell venue
+    expect(ok.state().balances.binance!.base).toBe(200_000_000n);
+    expect(ok.state().balances.raydium!.base).toBe(200_000_000n);
   });
 
   it('seeds itself from the first considered opportunity when no mid was observed', () => {

@@ -3,7 +3,7 @@ import { computeFeatures } from '../features/compute.js';
 import type { FeatureName, FeatureVector } from '../features/names.js';
 import { History, executionRepriceTs, realizeExecution } from '../history.js';
 import { parsePaperConfig, type PaperConfigInput } from '../paper/config.js';
-import { PaperEngine } from '../paper/engine.js';
+import { CONSIDER_RESULTS, PaperEngine, type ConsiderResult } from '../paper/engine.js';
 import { referenceMid } from '../quotes.js';
 import {
   RidgeSignal,
@@ -58,6 +58,8 @@ export interface SessionResult {
   snapshots: OpportunitySnapshot[];
   ticksWithPositiveNet: number;
   opportunitiesConsidered: number;
+  /** What the paper engine answered for each considered opportunity (sums to `opportunitiesConsidered`). */
+  considerResults: Record<ConsiderResult, number>;
   lastTs: number;
 }
 
@@ -98,6 +100,10 @@ export function runSimulatedSession(opts: SessionOptions): SessionResult {
   const lastOppTs = new Map<string, number>();
   let ticksWithPositiveNet = 0;
   let considered = 0;
+  const considerResults = Object.fromEntries(CONSIDER_RESULTS.map((r) => [r, 0])) as Record<
+    ConsiderResult,
+    number
+  >;
   let now = startTs;
 
   for (let i = 0; i < opts.ticks; i += 1) {
@@ -169,7 +175,7 @@ export function runSimulatedSession(opts: SessionOptions): SessionResult {
       if (opp.netBps > minNetBps) {
         considered += 1;
         const decision = gate(opp, features, { mode, lrPredBps, lrThresholdBps, activeRules });
-        engine.consider(opp, decision, now);
+        considerResults[engine.consider(opp, decision, now)] += 1;
       }
     }
   }
@@ -185,6 +191,7 @@ export function runSimulatedSession(opts: SessionOptions): SessionResult {
     snapshots,
     ticksWithPositiveNet,
     opportunitiesConsidered: considered,
+    considerResults,
     lastTs: now,
   };
 }
