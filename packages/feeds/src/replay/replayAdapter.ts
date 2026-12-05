@@ -74,8 +74,12 @@ export async function loadSnapshots(
 }
 
 /**
- * Replays recorded MarketSnapshots at a speed factor. Quotes are re-stamped to the clock's current
- * time (so staleness tracking works) and badged `source: 'replay'`.
+ * Replays recorded MarketSnapshots at a speed factor, badged `source: 'replay'`. A snapshot is
+ * re-stamped to the clock's current time, and every quote (and the fee state) keeps the age it had
+ * in the recording, `snapshot.ts - quote.ts`: the recorder stores stale-but-not-down venues with
+ * their older `ts`, and a leg the live scan ignored for being too old must not become fresh in the
+ * replay. The age is not divided by the speed factor because the limits it is compared with (venue
+ * health, the scan's maximum quote age) are absolute.
  */
 export class ReplayAdapter implements FeedAdapter {
   readonly id = REPLAY_ADAPTER_ID;
@@ -174,9 +178,12 @@ export class ReplayAdapter implements FeedAdapter {
     const current = this.snapshots[this.index];
     if (sink === null || current === undefined) return;
     const now = this.clock.now();
-    if (current.networkFee !== undefined) sink.onNetworkFee({ ...current.networkFee, ts: now });
+    const restamp = (ts: number): number => now - Math.max(0, current.ts - ts);
+    if (current.networkFee !== undefined) {
+      sink.onNetworkFee({ ...current.networkFee, ts: restamp(current.networkFee.ts) });
+    }
     for (const quote of current.quotes) {
-      sink.onQuote({ ...quote, fee: { ...quote.fee }, source: 'replay', ts: now });
+      sink.onQuote({ ...quote, fee: { ...quote.fee }, source: 'replay', ts: restamp(quote.ts) });
     }
     this.emitted += 1;
     this.scheduleNext(current);

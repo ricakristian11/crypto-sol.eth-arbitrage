@@ -330,7 +330,10 @@ this package never reads `process.env`) into adapters per chain and mode. Adapte
   gap after a suspended process) follows the same process as 1 s ticks. This is what runs in CI and in this
   sandbox, where exchange hosts are blocked.
 - **Replay feed** (`replay`): replays one JSONL file written by `HistoryRecorder` (`REPLAY_FILE`, inside `DATA_DIR`,
-  ≤ 512 MiB) at `REPLAY_SPEED`, re-stamping timestamps; every quote `source: 'replay'`.
+  ≤ 512 MiB) at `REPLAY_SPEED`, re-stamping each snapshot to the current time while every quote keeps the age it
+  had in the recording (`snapshot.ts − quote.ts`, not divided by the speed), so a leg that was stale live is
+  stale in the replay; every quote `source: 'replay'`. A failed load (missing file, I/O error) is retried by the
+  manager's restart backoff and reported by file name and error code only.
 - **FeedManager** (`manager.ts`): owns the adapters of one chain, restarts a failed adapter with backoff
   (1 s … 30 s; a stop while a start is still pending waits for it and then stops the adapter, so no socket
   outlives the manager), tracks per-venue health from update age (`live` ≤ 5 s, `stale` ≤ 20 s, else `down`, or

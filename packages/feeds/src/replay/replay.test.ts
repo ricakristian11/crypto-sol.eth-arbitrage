@@ -195,6 +195,90 @@ describe('HistoryRecorder + ReplayAdapter', () => {
     await manager.stop();
   });
 
+  it('keeps the recorded age of every quote: a leg that was stale in the recording stays stale', async () => {
+    const dir = await tempDir();
+    const file = path.join(dir, 'solana.jsonl');
+    const t0 = FAKE_CLOCK_START_TS;
+    // As the API records it: `ts` is the snapshot time, each quote keeps its own older `ts`.
+    // The keyless Jupiter poller refreshes every 16 s, so its quote lags the snapshot.
+    const recorded = (ts: number, jupiterTs: number): MarketSnapshot => ({
+      chain: 'solana',
+      ts,
+      quotes: [quote('binance', ts, 150), quote('jupiter', jupiterTs, 149)],
+      networkFee: {
+        chain: 'solana',
+        ts: ts - 4_000,
+        cuPriceMicroLamports: 20_000n,
+        baseFeeLamports: 5_000n,
+        jitoTipLamports: 0n,
+      },
+    });
+    await writeFile(
+      file,
+      [
+        recorded(t0, t0 - 10_000),
+        recorded(t0 + 1_000, t0 - 10_000),
+        recorded(t0 + 2_000, t0 + 2_000),
+        recorded(t0 + 3_000, t0 + 2_000),
+      ]
+        .map(snapshotToLine)
+        .join('\n'),
+    );
+    for (const speed of [1, 4]) {
+      const clock = createFakeClock(t0 + 500_000);
+      const adapter = new ReplayAdapter('solana', { file, root: dir, speed, clock });
+      const sink = createRecordingSink();
+      const manager = new FeedManager('solana', {
+        env: 'dev',
+        mode: 'replay',
+        fallback: 'none',
+        adapters: () => [
+          {
+            id: adapter.id,
+            chain: adapter.chain,
+            kind: adapter.kind,
+            venues: adapter.venues,
+            start: (managerSink) =>
+              adapter.start({
+                onQuote: (q) => {
+                  sink.onQuote(q);
+                  managerSink.onQuote(q);
+                },
+                onStatus: (s) => {
+                  managerSink.onStatus(s);
+                },
+                onNetworkFee: (f) => {
+                  sink.onNetworkFee(f);
+                  managerSink.onNetworkFee(f);
+                },
+              }),
+            stop: () => adapter.stop(),
+          },
+        ],
+        clock,
+      });
+      await manager.start();
+      const health = (venue: string): string | undefined =>
+        manager.snapshot().statuses.find((s) => s.id === venue)?.health;
+      // First snapshot: Binance is current, the Jupiter quote is 10 s old, the fee state 4 s old.
+      expect(sink.latest('binance')).toMatchObject({ source: 'replay', ts: clock.now() });
+      expect(sink.latest('jupiter')).toMatchObject({ source: 'replay', ts: clock.now() - 10_000 });
+      expect(sink.fees[0]?.ts).toBe(clock.now() - 4_000);
+      expect(health('binance')).toBe('live');
+      expect(health('jupiter')).toBe('stale'); // older than 5 s, as it was in the live session
+      // Second snapshot, 1 s of recorded time later: the same Jupiter quote is now 11 s old.
+      clock.advance(1_000 / speed);
+      expect(adapter.emittedCount).toBe(2);
+      expect(sink.latest('jupiter')?.ts).toBe(clock.now() - 11_000);
+      expect(health('jupiter')).toBe('stale');
+      // Third snapshot: Jupiter refreshed in the recording, so it is fresh in the replay too.
+      clock.advance(1_000 / speed);
+      expect(sink.latest('jupiter')?.ts).toBe(clock.now());
+      expect(health('jupiter')).toBe('live');
+      await manager.stop();
+    }
+  });
+
   it('refuses paths outside the root and reports the line of a corrupt record', async () => {
     const dir = await tempDir();
     expect(() => new HistoryRecorder({ dir: path.join(dir, '..', 'escape'), root: dir })).toThrow(
